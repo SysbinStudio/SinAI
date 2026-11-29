@@ -1,334 +1,92 @@
-# SinAI — 纯 NumPy 手写神经网络
+# SinAI CE 社区版（0.2.0-ce）
 
-**两个模型，一套手写积木**：
+**社区维护词表的版本。** 核心代码与主线一致，但不内置固定词表：`community/vocab.json` 是否存在、里面有哪些字符，由社区决定。切到主线（`main`，`0.1.0`）可查看带 CrossWOZ 语料和训练权重的标准版。
 
-1. **多任务网络**：一个网络同时做回归、二分类、三分类；
-2. **对话模型**：字符级 Transformer 负责接话，检索知识库负责有依据地回答事实问题。
+两个纯 NumPy 手写模型：
 
-不依赖 PyTorch / TensorFlow / JAX / autograd，连反向传播、注意力、损失函数、优化器都是手写的，只用到 NumPy 的矩阵乘法和随机数。
+1. 多任务网络：共享主干 + 回归/二分类/三分类任务头；
+2. 对话模型：字符级 Transformer + 大因果注意力 + 检索增强问答。
 
-当前版本：`0.1.0`。另有 **CE 社区版**（分支 `ce-community`，版本 `0.2.0-ce`）：不内置词表，词表与语料扩展交给社区贡献，详见该分支的 `CONTRIBUTING.md`。
+不依赖 PyTorch / TensorFlow / JAX / autograd；反向传播、注意力、损失、优化器都是手写的。
+
+---
+
+## CE 版与主线有什么不同
+
+| 项目 | main（0.1.0） | ce-community（0.2.0-ce） |
+| --- | --- | --- |
+| 词表 | 随训练语料自动构建 | 自动构建 **+ 追加 `community/vocab.json`** |
+| 词表维护 | 维护者决定 | 社区 PR 决定，见 `CONTRIBUTING.md` |
+| 语料 | 内置对话 + CrossWOZ | 同样支持，但仓库不绑定大文件 |
+| 训练权重 | 提供 | 不提供，按社区词表自行训练 |
+
+实现只有一处：`CharTokenizer.__init__` 会调用 `load_community_vocab()`，把社区字符并入词表。文件不存在时完全等价于主线，所以已有测试和脚本不需要改。
 
 ---
 
 ## 快速开始
 
 ```bash
-# 只需要 NumPy（不是深度学习框架）
 pip install numpy
 
-# —— 多任务网络 ——
-python run.py train          # 训练 60 轮，保存验证得分最好的权重
-python run.py eval           # 测试集评估
-python run.py demo           # 看预测样例
+# 多任务网络
+python run.py train && python run.py eval
 
-# —— 对话模型 ——
-python chat.py train --steps 1200  # 训练字符级对话模型（仓库已带训练好的权重）
-python chat.py ask "什么是反向传播" # 问一句就走
+# 对话模型（需要先准备语料，见主线 README 的 CrossWOZ 章节）
+python prepare_crosswoz.py
+python chat.py train --steps 1200
+python chat_window.py
 
-# —— 语料：thu-coai/CrossWOZ ——
-python prepare_crosswoz.py         # 从 data/crosswoz/train.json.zip 重建语料与知识库
-
-# —— 命令行对话窗口（推荐）——
-python chat_window.py              # 多轮上下文 + 历史 + 斜杠命令
-# 或：python chat.py window
-
-# —— 模型规模 ——
-python -c "from sinai_nn.chat.config import list_presets; list_presets()"
-
-# 全部测试：解析梯度 vs 数值梯度、训练、规模配置、窗口逻辑
+# 测试
 python -m unittest discover -s tests -v
 ```
 
-自定义训练：
+## 社区词表怎么用
 
 ```bash
-python run.py train --epochs 100 --batch-size 32 --lr 0.005 \
-  --hidden 96 --head-hidden 48 --optimizer sgd --weights 1 1 1
-python chat.py train --steps 1500 --dim 96 --heads 4 --layers 3 --lr 0.002
-python chat_window.py --temperature 0.6 --context-turns 12
+cp community/vocab_template.json community/vocab.json
+# 编辑 chars 数组，加入单个字符，例如 ["焱", "鑫", "の"]
+python chat.py train --steps 1200
+python -c "from sinai_nn.chat.data import CharTokenizer, CORPUS; print(CharTokenizer(CORPUS).vocab_size)"
 ```
+
+`community/vocab.json` 会随仓库提交，方便看到社区贡献；本地试验时改完不提交即可。
+
+字符表格式：
+
+```json
+{
+  "version": "1",
+  "source": "语料来源与许可",
+  "contributors": ["your-github-id"],
+  "chars": ["你", "好", "の"]
+}
+```
+
+不合法项（词语、空白、控制字符）会被加载器过滤。新增字符会增大输出头（参数量约 `dim × 新增字符数`），进而需要重训模型。
 
 ---
 
-## 模型规模：从 103K 到 72B
+## 贡献
 
-配置系统在 `sinai_nn/chat/config.py`，参数量公式和真实模型**严格对齐**（测试里有断言）。
+详见 `CONTRIBUTING.md`。核心规则：只提交字符表和来源说明，不提交受版权保护的原始语料；PR 发到 `ce-community` 分支；涉及前向/反向传播改动必须附数值梯度校验。
 
-| 预设 | 参数量 | dtype | 训练内存 | 本机 |
-| --- | --- | --- | --- | --- |
-| tiny（旧词表 235） | 103,019 | float64 | < 0.01 GB | 预设口径 |
-| **当前 CrossWOZ 模型**（词表 2462） | **390,302** | float64 | ~0.01 GB | ✅ 实际在跑 |
-| small | 6.9M | float32 | 0.10 GB | ✅ |
-| medium | 110.6M | float32 | 1.65 GB | ⚠️ 勉强 |
-| large | 5.30B | float32 | 79 GB | ❌ |
-| 70b | 59.62B | float32 | 888 GB | ❌ |
-| **72b** | **72.17B** | float32 | **1075 GB** | ❌ |
+## 能力与边界
 
-```python
-from sinai_nn.chat.config import get_preset
-c = get_preset("72b")
-print(c.summary())
-print(c.fits_in_memory())   # False —— 明确告诉你跑不动
-```
-
-**「架构支持」不等于「这台机器能跑」。** 72B 配置能精确计算参数量、能生成配置、能用 `np.memmap` 分片放到磁盘（`sinai_nn/chat/sharding.py`），但要实际训练需要约 1TB 内存和多机多卡。当前机器 7.9 GB 内存，实际跑的是 39 万参数的 CrossWOZ 模型（tiny 预设是旧词表口径）。
-
-`ChatConfig` 的 `dtype` 可切 `float32` / `float64`，`CharTransformer` 会自动转换全部参数和梯度，内存直接减半。
+- 仍是**字符级**小模型，不是通用智能；语料决定它能聊什么。
+- 对话应答是检索 + 生成混合：有知识命中直接给知识库答案；生成不合格就退回语料检索。大多数回复来自 `[知识库]` / `[语料]`，这是刻意的取舍。
+- 72B 配置只是架构支持（精确参数量计算 + memmap 分片），这台 8GB 机器跑不动；详见主线 README 的规模章节。
 
 ---
 
-## 一、多任务网络
-
-### 结构
-
-「一个网络处理多任务」在工程上叫**多任务学习（Multi-Task Learning）**，这里用经典的 **共享主干 + 任务头（shared-bottom）**：
+## 目录
 
 ```
-输入 x(4维)  +  任务编号 one-hot(3维)
-                    │
-              ┌─────▼─────┐
-              │ Linear 7→64 │
-              │   ReLU      │
-              │ Linear 64→64│   ← 共享主干：学通用特征
-              │   ReLU      │
-              └─────┬─────┘
-         ┌──────────┼──────────┐
-         ▼          ▼          ▼
-   Head0: 64→32→1  Head1: 64→32→1  Head2: 64→32→3
-      MSE 回归     BCE 二分类     Softmax 三分类
+sinai_nn/            # 手写核心：层/损失/优化器/ Transformer / 训练循环
+community/
+  vocab_template.json # 社区词表模板
+  vocab.json          # 社区词表（由 PR 维护，可本地覆盖）
+CONTRIBUTING.md       # 词表贡献指南
+chat.py / chat_window.py / run.py / prepare_crosswoz.py
+tests/                # 梯度校验、语料接入、规模配置测试
 ```
-
-- 任务编号以 one-hot 拼进输入，主干知道「现在在服务谁」；
-- 三个任务头各自独立，但**梯度回传到同一套主干参数**；
-- 主干被迫学到对三种任务都有用的通用表示。
-
-### 实测结果
-
-默认参数（`--epochs 60 --seed 42`，每任务 960 训练 / 240 测试样本）：
-
-| 任务 | 损失 | 指标 |
-| --- | --- | --- |
-| 回归 | 0.0144 | RMSE **0.1201** |
-| 二分类 | 0.2121 | accuracy **95.83%** |
-| 三分类 | 0.1247 | accuracy **94.17%** |
-
-训练收敛过程（验证 score = 三个任务损失按权重求和）：
-
-| epoch | 1 | 10 | 20 | 40 | 60 |
-| --- | --- | --- | --- | --- | --- |
-| score | 3.6256 | 0.8029 | 0.4760 | 0.3868 | 0.3542 |
-
-模型规模 **11,077 个参数**。数据全部代码生成（`sinai_nn/data.py`），不需要下载：
-
-| 任务 | 输入 | 标签规则 |
-| --- | --- | --- |
-| 回归 | `x ~ U(-2,2)^4` | `sin(x₀)+0.5·cos(1.5x₁)+0.1x₂+噪声` |
-| 二分类 | `x ~ N(0,1)^4` | `x₀x₁+0.8x₂-0.3x₃ > 0`，2% 标签噪声 |
-| 三分类 | `x ~ N(0,1)^4` | `atan2(x₁,x₀)+0.4x₂` 的角度扇区 |
-
----
-
-## 二、对话模型
-
-### 应答流程
-
-聊天不是单靠一个生成模型硬扛，而是**检索 + 生成混合**，每条回复都标注来源：
-
-```
-用户提问
-   │
-   ├─ ① 知识库检索（字符 bigram Jaccard 相似度）
-   │     命中 → [知识库] 返回有依据的答案
-   │
-   ├─ ② 字符级 Transformer 自回归生成
-   │     生成 ≥2 字 → [生成] 输出接话
-   │
-   └─ ③ 都不行 → 从语料里找最相似句的下一句
-          → [语料] 输出，如实标注
-```
-
-有知识命中时直接返回知识库答案，不再叠加生成；只有没有依据时才让生成模型接话，生成不合格就退回语料检索。这样既做到了「能回答具体问题」，又保留了「能顺着上下文接话」。
-
-### 命令行对话窗口
-
-`python chat_window.py` 打开交互窗口，比 `chat.py talk` 多了三样东西：
-
-- **多轮上下文**：把最近几轮对话拼进 prompt，生成时能"记得"前面说了什么（`--no-context` 可关）；
-- **历史记录**：`/history` 看带时间戳的完整对话，`/clear` 清空；
-- **斜杠命令**：`/help` 帮助、`/config` 当前配置与参数量、`/presets` 列出所有规模预设（含 72B）、`/reset` 重载模型、`/seed N` 改随机种子、`/quit` 退出。
-
-窗口启动时显示模型、参数量和三类回复来源的颜色标注。`python chat.py window` 是同一个窗口的快捷入口。
-
-### 手写的东西
-
-- `Embedding`：id → 向量，反向用 `np.add.at` 把梯度累加回对应行；
-- `LayerNorm`：gamma/beta 可学习，反向按均值/方差的导数公式手算；
-- **多头因果注意力**：手写 Q/K/V 投影、缩放点积、上三角掩码、多头拆分合并，反向依次求 `dV = Pᵀ·dO`、`dP = dO·Vᵀ`、`dS = P⊙(dP − Σ(dP⊙P))`、`dQ/dK`；
-- Pre-LN TransformerBlock：残差连接的梯度是两条支路相加；
-- 自回归生成：每步取最后 `max_seq` 个 token，取最后位置的 logits 除以温度后采样，遇到 EOS 停止。
-
-词表 **2,462**，配置 `dim=64 / heads=4 / layers=2 / ff=128`，参数量 **390,302**。CrossWOZ 语料训练 1200 步：**平滑 loss 8.94 → 2.02**（困惑度 7.6）。日志同时打印单步 loss、平滑 loss 和学习率；末段用余弦衰减收敛，并自动恢复平滑 loss 最低的权重，避免单 batch 抖动（例如第 1200 步单步 loss 回到 2.36）影响最终模型。
-
-### 实测对话
-
-```
-你: 你好
-小AI[语料]: 你好呀有什么可以帮你的吗
-
-你: 你是谁
-小AI[知识库]: 我是 SinAI，一个从零手写的神经网络项目，只用 NumPy，不用任何深度学习框架。
-
-你: 推荐一个门票免费的景点
-小AI[知识库]: 推荐您去中国国家博物馆。
-
-你: 附近的餐厅有推荐的吗
-小AI[知识库]: 为您推荐为蓝俱乐部西餐厅。
-
-你: 什么是反向传播
-小AI[知识库]: 反向传播用链式法则把损失对输出的梯度逐层传回前面的层，再用优化器更新参数。
-
-你: 今天天气不错
-小AI[语料]: 是啊适合出去走走
-```
-
-### 能力边界（说实话）
-
-- CrossWOZ 是**任务型对话**（订酒店、查景点、打车），不是开放域闲聊。模型能学会「问景点→推荐景点」「问地址→给地址」这类真实接话，但聊抽象话题仍然吃力。
-- 39 万参数的字符模型生成仍会从句子中间截出片段（比如「的。那没有啊？」），所以质量门槛很严：以虚词开头、重复拼贴、带模板痕迹的生成一律丢弃，改走检索兜底。实测大多数回复来自 `[知识库]` 或 `[语料]`，`[生成]` 很少出现——这是刻意的取舍，宁可少说也别胡说。
-- `[知识库]` 的答案是检索出来的，不是模型"想"出来的——好处是不会胡编事实；内置项目知识优先于 CrossWOZ 条目。
-- 这离 ChatGPT 那种助手差得远。要更远，需要开放域对话语料、更大的模型和算力；但这里的层、注意力、损失、优化器、训练循环都是可复用的地基。
-
----
-
-## 三、语料来源：CrossWOZ
-
-对话语料不再只有内置的 52 句。使用指定的清华对话数据集 [thu-coai/CrossWOZ](https://github.com/thu-coai/CrossWOZ)：
-
-```bash
-# 数据来源：https://github.com/thu-coai/CrossWOZ
-# Windows 下 curl 需要 --ssl-no-revoke，其他系统可去掉
-curl -L --ssl-no-revoke \
-  "https://raw.githubusercontent.com/thu-coai/CrossWOZ/df82c9fdff91b9b130f2d6b89110d3870ba6260e/data/crosswoz/train.json.zip" \
-  -o data/crosswoz/train.json.zip
-python prepare_crosswoz.py
-```
-
-CrossWOZ 是 TACL 2020 论文发布的**中文跨域任务型对话数据集**：5,012 段训练对话、84,692 轮发言，覆盖酒店、餐厅、景点、地铁、出租车五个领域。每条消息都有 `role`（usr / sys）和 `content`，是真正的「用户说一句、系统回一句」。
-
-`prepare_crosswoz.py` 做的转换：
-
-- 直接读 `train.json.zip`，抽取所有相邻的「用户话 → 系统话」；
-- 清理换行和多余空白，截断超长句子；
-- 按「问句 → 答句」交替写成 `data/crosswoz/crosswoz_corpus.txt`；
-- 短问题、有实质内容的回答另存 `data/crosswoz/crosswoz_knowledge.json`，作为检索知识库补充。
-
-实际转换结果：
-
-| 项目 | 数量 |
-| --- | --- |
-| 对话 | 5,012 段（官方训练集） |
-| 真实问答对 | 38,767 |
-| 语料行数 | 77,534（问句/答句交替） |
-| 知识库条目 | 37,012 |
-| 字符表 | 2,450（模型词表 2,453，含 PAD/BOS/EOS） |
-
-内置对话在 `CORPUS` 里重复 12 次，保住项目自身的接话风格；`sinai_nn/chat/data.py` 在外部文件缺失时会自动退回纯内置语料，项目仍可运行。
-
-顺带说明：DeepSeek 官方 GitHub 仓库只开源了模型代码、权重和评测脚本，README 写明用了 14.8T tokens 预训练，但**没有公开训练语料**，所以最终采用了你指定的 CrossWOZ。
-
----
-
-## 目录结构
-
-```
-SinAI/
-├── run.py                       # 多任务网络 CLI：train / eval / demo
-├── chat.py                      # 对话 CLI：train / talk / ask / window
-├── chat_window.py               # 命令行对话窗口（多轮上下文 + 命令）
-├── prepare_crosswoz.py          # CrossWOZ 原始数据 → 对话语料/知识库
-├── README.md
-├── requirements.txt
-├── data/crosswoz/
-│   ├── train.json.zip           # 官方训练集（13.6 MB，5,012 段对话）
-│   ├── crosswoz_corpus.txt      # 转换后的 77,534 行语料
-│   ├── crosswoz_knowledge.json  # 转换后的 37,012 条知识
-│   └── train.log                # 本轮训练日志
-├── checkpoints/
-│   ├── best.npz                 # 多任务网络权重
-│   └── chat.npz                 # 对话模型权重
-├── sinai_nn/
-│   ├── core.py                  # Module / Linear / ReLU / Tanh / Sigmoid / Sequential
-│   ├── losses.py                # MSE / BCEWithLogits / CrossEntropy
-│   ├── optim.py                 # SGD(动量) / Adam
-│   ├── model.py                 # MultiTaskNet：共享主干 + 任务头
-│   ├── data.py                  # 合成数据 + DataLoader
-│   ├── trainer.py               # 多任务训练循环 + 梯度累积 + 指标
-│   ├── utils.py                 # 随机种子 / 权重保存加载
-│   └── chat/
-│       ├── config.py            # ChatConfig / 预设规模 / 参数量计算 / 内存预检
-│       ├── sharding.py          # np.memmap 磁盘分片存储
-│       ├── layers.py            # Embedding / LayerNorm / 多头注意力 / TransformerBlock
-│       ├── model.py             # CharTransformer（支持 float32）
-│       ├── data.py              # 语料 / 分词器 / 知识库 / 检索器
-│       └── train.py             # 训练、自回归生成、权重持久化
-└── tests/
-    ├── test_sinai_nn.py         # 多任务网络测试
-    ├── test_chat.py             # Transformer 梯度校验与对话冒烟测试
-    ├── test_scale.py            # 规模配置、分片、窗口逻辑测试
-    └── test_crosswoz.py         # CrossWOZ 语料转换与接入测试
-```
-
----
-
-## 手写部分到底写了什么
-
-**前向传播**：`Linear` 用 He 初始化，计算 `x @ W + b`；激活函数逐层作用。反向时按链式法则算 `dW = xᵀ·dout`、`db = Σdout`、`dx = dout·Wᵀ`，任意前导维度都兼容。
-
-**多任务梯度累积**（`trainer.py`）：
-
-```python
-self.model.zero_grad()
-for task_id in range(3):
-    logits = model.forward(xb, task_id)
-    loss = losses[task_id].forward(logits, yb)
-    dlogits = losses[task_id].backward()
-    model.backward(dlogits, task_id)   # 梯度 += 累加到共享主干
-for _, _, grad in model.parameters():
-    grad /= n_batches
-optimizer.step()                        # 三个任务只更新一次参数
-```
-
-**数值稳定**：BCE 直接吃 logits（`max(z,0) − zy + log(1+e^{−|z|})`）；softmax 先减行最大值；注意力掩码位置直接置 `-1e9`。
-
-**优化器**：动量 SGD 与 Adam（一阶/二阶矩 + 偏差修正）都自己维护状态数组。
-
-**验证**：每轮评估后保存得分最好的权重，训练结束自动恢复。
-
----
-
-## 怎么扩展
-
-**加第四个任务**（多任务网络）：
-1. `data.py` 生成输入维度仍为 4 的新数据，加进 `make_datasets`；
-2. `model.py` 把 `head_outputs` 改成如 `(1,1,3,2)`；
-3. `losses.py` / `run.py` 给新任务加对应损失；
-4. `trainer.py` 的 `evaluate` 加指标分支；`TASK_NAMES` 补名字。
-
-主干、反向传播、优化器、保存加载都不用改。
-
-**让对话更像样**（对话模型）：
-- 把 CrossWOZ 的 `val.json.zip` / `test.json.zip` 也转成语料，或换入其他开放域中文对话数据，重跑 `python prepare_crosswoz.py` 和 `python chat.py train`；
-- 往 `sinai_nn/chat/data.py` 的 `BASE_CORPUS` / `BASE_KNOWLEDGE` 里补日常对话和项目知识；
-- 调大 `chat.py train` 的 `--steps / --dim / --layers`；
-- 想换词级分词，改 `CharTokenizer` 为词表分词即可，模型结构不用动。
-
----
-
-## 常见问题
-
-- **`pip install numpy` 很慢/超时**：换镜像源，例如 `pip install numpy -i https://pypi.tuna.tsinghua.edu.cn/simple`。
-- **结果和 README 不完全一致**：检查 `--seed` 是否都是 42，以及 NumPy 版本；改种子会得到不同初始化和数据划分。
-- **想让某个任务更重要**：`--weights 2 1 1` 调大它的损失权重，梯度按比例累加。
-- **对话为什么有时只回几个字**：字符级小模型加任务型语料，生成仍然脆弱；已加检索兜底。继续加真实聊天语料、加大模型才是靠谱解法。
-- **怎么确认反向传播没写错**：`python -m unittest discover -s tests -v`，里面用有限差分逐个校验了 Linear、注意力、LayerNorm、TransformerBlock 的解析梯度。

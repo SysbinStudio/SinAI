@@ -18,6 +18,8 @@ PAD, BOS, EOS = 0, 1, 2
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _CROSSWOZ_CORPUS_PATH = os.path.join(_PROJECT_ROOT, "data", "crosswoz", "crosswoz_corpus.txt")
 _CROSSWOZ_KNOWLEDGE_PATH = os.path.join(_PROJECT_ROOT, "data", "crosswoz", "crosswoz_knowledge.json")
+# CE 社区版：词表不写死在项目里，由社区通过 community/vocab.json 贡献
+_COMMUNITY_VOCAB_PATH = os.path.join(_PROJECT_ROOT, "community", "vocab.json")
 
 # 内置中文对话语料：字符级模型从这些句子里学「怎么接话」。
 # 每行一句，训练时以 EOS 分隔；不依赖任何外部数据下载。
@@ -131,11 +133,24 @@ CORPUS_SOURCES = {
 }
 
 
+def load_community_vocab():
+    """读取社区贡献的字符表；文件不存在时返回空列表（CE 版核心行为）。"""
+    if not os.path.exists(_COMMUNITY_VOCAB_PATH):
+        return []
+    with open(_COMMUNITY_VOCAB_PATH, encoding="utf-8") as handle:
+        payload = json.load(handle)
+    chars = payload.get("chars", []) if isinstance(payload, dict) else payload
+    return [char for char in chars if isinstance(char, str) and len(char) == 1]
+
+
 class CharTokenizer:
-    """字符级编码器：0=PAD, 1=BOS, 2=EOS，其余字符按出现顺序编号。"""
+    """字符级编码器：0=PAD, 1=BOS, 2=EOS，其余字符按出现顺序编号。
+
+    CE 社区版会从 community/vocab.json 追加社区贡献的字符。
+    """
 
     def __init__(self, texts):
-        chars = sorted(set("".join(texts)))
+        chars = sorted(set("".join(texts)) | set(load_community_vocab()))
         self.id2char = ["<pad>", "<bos>", "<eos>"] + chars
         self.char2id = {char: index for index, char in enumerate(self.id2char)}
 

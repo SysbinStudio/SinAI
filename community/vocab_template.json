@@ -1,0 +1,7 @@
+{
+  "version": "1",
+  "description": "社区贡献的字符表：每个元素必须是单个可见字符，不能有空白或控制字符。",
+  "source": "请填写语料来源与许可证明",
+  "contributors": ["your-github-id"],
+  "chars": []
+}
