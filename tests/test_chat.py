@@ -1,0 +1,130 @@
+"""对话模块的数值梯度校验与冒烟测试。"""
+
+import os
+import tempfile
+import unittest
+
+import numpy as np
+
+from sinai_nn.chat import (
+    CharTokenizer, CharTransformer, KnowledgeRetriever,
+    LayerNorm, MultiHeadAttention, TransformerBlock,
+    generate, load_chat_model, save_chat_model, train_chat_model,
+)
+from sinai_nn.chat.data import CORPUS
+from sinai_nn.chat.layers import Embedding
+from sinai_nn.losses import MSELoss
+from sinai_nn.utils import set_seed
+
+
+def finite_diff(param, loss_fn, index, eps=1e-6):
+    original = param[index]
+    param[index] = original + eps
+    high = loss_fn()
+    param[index] = original - eps
+    low = loss_fn()
+    param[index] = original
+    return (high - low) / (2.0 * eps)
+
+
+class TestChatGradients(unittest.TestCase):
+    def test_embedding_gradient(self):
+        set_seed(0)
+        emb = Embedding(10, 4)
+        ids = np.array([[1, 2, 3], [4, 5, 1]])
+        target = np.random.randn(2, 3, 4)
+        loss = MSELoss()
+        loss.forward(emb.forward(ids), target)
+        emb.backward(loss.backward())
+
+        def fn():
+            return loss.forward(emb.forward(ids), target)
+
+        analytic = emb.grads["E"][1, 0]
+        numeric = finite_diff(emb.params["E"], fn, (1, 0))
+        self.assertAlmostEqual(analytic, numeric, places=7)
+
+    def test_layernorm_gradient(self):
+        set_seed(1)
+        ln = LayerNorm(6)
+        x = np.random.randn(3, 4, 6)
+        target = np.random.randn(3, 4, 6)
+        loss = MSELoss()
+
+        def fn():
+            return loss.forward(ln.forward(x), target)
+
+        loss.forward(ln.forward(x), target)
+        ln.backward(loss.backward())
+        analytic = ln.grads["gamma"].copy()
+        numeric = np.array([finite_diff(ln.params["gamma"], fn, (i,)) for i in range(6)])
+        self.assertTrue(np.allclose(analytic, numeric, atol=1e-7))
+
+    def test_attention_gradient(self):
+        set_seed(2)
+        attn = MultiHeadAttention(8, 2)
+        x = np.random.randn(2, 5, 8)
+        target = np.random.randn(2, 5, 8)
+        loss = MSELoss()
+
+        def fn():
+            return loss.forward(attn.forward(x), target)
+
+        loss.forward(attn.forward(x), target)
+        attn.backward(loss.backward())
+        analytic = attn.grads["Wq"].copy()
+        numeric = np.zeros_like(analytic)
+        for i in range(analytic.shape[0]):
+            for j in range(analytic.shape[1]):
+                numeric[i, j] = finite_diff(attn.params["Wq"], fn, (i, j))
+        self.assertTrue(np.allclose(analytic, numeric, atol=1e-7),
+                        f"max diff={np.max(np.abs(analytic - numeric))}")
+
+    def test_transformer_block_gradient(self):
+        set_seed(3)
+        block = TransformerBlock(8, 2, 16)
+        x = np.random.randn(2, 4, 8)
+        target = np.random.randn(2, 4, 8)
+        loss = MSELoss()
+
+        def fn():
+            return loss.forward(block.forward(x), target)
+
+        loss.forward(block.forward(x), target)
+        block.backward(loss.backward())
+        param = block.ln1.params["gamma"]
+        analytic = block.ln1.grads["gamma"].copy()
+        numeric = np.array([finite_diff(param, fn, (i,)) for i in range(param.size)])
+        self.assertTrue(np.allclose(analytic, numeric, atol=1e-7))
+
+
+class TestChatEndToEnd(unittest.TestCase):
+    def test_retriever(self):
+        retriever = KnowledgeRetriever()
+        hits = retriever.retrieve("这个模型怎么训练")
+        self.assertTrue(hits)
+        self.assertIn("python", hits[0][2])
+
+    def test_train_generate_save_load(self):
+        set_seed(4)
+        tokenizer = CharTokenizer(CORPUS)
+        model = CharTransformer(tokenizer.vocab_size, dim=16, n_heads=2,
+                                n_layers=1, ff_hidden=32, max_seq=24)
+        history = train_chat_model(model, tokenizer, steps=3, batch_size=2,
+                                   seq_len=12, lr=0.001, log_every=100, verbose=False)
+        self.assertEqual(len(history), 3)
+        self.assertTrue(all(np.isfinite(h) for h in history))
+        text = generate(model, tokenizer, "你好", max_new=5, temperature=0.8, seed=1)
+        self.assertIsInstance(text, str)
+
+        path = os.path.join(tempfile.gettempdir(), "sinai_chat_roundtrip.npz")
+        save_chat_model(model, tokenizer, path)
+        loaded, loaded_tokenizer = load_chat_model(path)
+        self.assertEqual(loaded_tokenizer.vocab_size, tokenizer.vocab_size)
+        for (_, a, _), (_, b, _) in zip(model.parameters(), loaded.parameters()):
+            self.assertTrue(np.allclose(a, b))
+        os.remove(path)
+
+
+if __name__ == "__main__":
+    unittest.main()

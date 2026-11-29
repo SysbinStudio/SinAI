@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# 本地数据与训练产物不入库，用 prepare_crosswoz.py / train 命令重建
+checkpoints/
+data/crosswoz/train.json.zip
+data/crosswoz/crosswoz_corpus.txt
+data/crosswoz/crosswoz_knowledge.json
+data/crosswoz/train.log
+data/*.log
+
+# 工作区记忆与会话数据
+.workbuddy/

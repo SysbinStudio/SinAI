@@ -1,0 +1,228 @@
+"""对话语料、字符编码器、事实知识库与检索器。
+
+语料来源分两部分：
+1. 内置的几十句中文对话，保证「你好」这类日常接话稳定；
+2. 由 prepare_crosswoz.py 从 CrossWOZ 转换出来的真实中文对话
+   （data/crosswoz/crosswoz_corpus.txt），提供大规模对话训练数据。
+
+外部文件不存在时会自动退回纯内置语料，不影响项目运行。
+"""
+
+import json
+import os
+
+import numpy as np
+
+PAD, BOS, EOS = 0, 1, 2
+
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_CROSSWOZ_CORPUS_PATH = os.path.join(_PROJECT_ROOT, "data", "crosswoz", "crosswoz_corpus.txt")
+_CROSSWOZ_KNOWLEDGE_PATH = os.path.join(_PROJECT_ROOT, "data", "crosswoz", "crosswoz_knowledge.json")
+
+# 内置中文对话语料：字符级模型从这些句子里学「怎么接话」。
+# 每行一句，训练时以 EOS 分隔；不依赖任何外部数据下载。
+BASE_CORPUS = """
+你好
+你好呀有什么可以帮你的吗
+早上好今天过得怎么样
+还不错你呢
+我也挺好谢谢你
+最近在忙什么
+在做一个从零开始写的神经网络项目
+听起来很有意思具体做了什么
+一个网络同时做回归和分类任务
+手写反向传播不用任何框架
+那很厉害你是怎么做到的
+把梯度一层一层传回去然后更新参数
+共享主干能学到通用特征
+任务多了会不会互相干扰
+有时候会所以用了任务权重来平衡
+你觉得人工智能会取代人吗
+我觉得它更像工具帮人做重复的事
+能聊天吗
+可以试试我刚学了点对话
+你说得对
+嗯嗯我明白了
+这是什么意思
+简单说就是让机器从数据里找规律
+能举个例子吗
+比如给一堆数字让它学会预测新的数字
+训练要多久
+看数据量和模型大小我这个很快
+你叫什么名字
+我叫SinAI是个手写神经网络
+你会做什么
+我会拟合函数和分类还能试着接话
+有什么建议吗
+先把基础打牢再往上加东西
+一步一步来
+对先把每一步算明白
+讲讲注意力机制
+它让每个位置按相关性去看其他位置
+听起来像查字典
+差不多权重高的多看看权重低的少看看
+那反向传播呢
+用链式法则把误差从后往前传
+懂了一点
+多写几遍就懂了
+今天天气不错
+是啊适合出去走走
+你喜欢什么
+我喜欢算矩阵
+哈哈那很有意思
+谢谢你的解答
+不客气有问题再来问我
+再见
+再见下次聊
+""".strip().splitlines()
+
+# 事实知识库：问答对，负责「有依据地回答具体问题」。
+BASE_KNOWLEDGE = [
+    ("你是谁", "我是 SinAI，一个从零手写的神经网络项目，只用 NumPy，不用任何深度学习框架。"),
+    ("你叫什么", "我叫 SinAI，是一个共享主干的多任务神经网络加字符级对话模型。"),
+    ("能做什么", "我能同时做回归、二分类和三分类三个任务，还能用字符级 Transformer 试着接话。"),
+    ("用了什么框架", "没有用任何深度学习框架。只依赖 NumPy，反向传播、注意力、优化器都是手写的。"),
+    ("怎么训练", "在项目目录运行 python run.py train 训练多任务网络，运行 python chat.py train 训练对话模型。"),
+    ("怎么聊天", "运行 python chat.py talk 进入交互对话，输入内容后回车，输入 quit 退出。"),
+    ("模型有多少参数", "多任务网络有 11077 个参数；字符级 Transformer 大约十几万参数，取决于配置。"),
+    ("什么是神经网络", "神经网络是由多层可训练参数组成的函数，通过数据学习模式，用来预测或生成。"),
+    ("什么是反向传播", "反向传播用链式法则把损失对输出的梯度逐层传回前面的层，再用优化器更新参数。"),
+    ("什么是注意力机制", "注意力让每个位置按相关性给上下文里的其他位置分配权重，再加权求和得到表示。"),
+    ("什么是多任务学习", "多任务学习让一个模型同时学几个任务，共享主干学通用特征，各任务有独立输出头。"),
+    ("互相干扰怎么办", "任务间可能互相干扰，可以调任务损失权重，或者给不同任务分配独立参数。"),
+    ("怎么加第四个任务", "在数据里加新任务数据，修改 head_outputs 和损失函数列表，主干和训练器不用改。"),
+    ("结果怎么样", "默认训练后回归 RMSE 约 0.12，二分类准确率约 95.8%，三分类准确率约 94.2%。"),
+    ("能不能回答具体问题", "可以，我内置了一个小知识库，会先检索最相关的条目作为依据再回答。"),
+    ("你有知识吗", "我有一个内置的小型知识库，加上从 CrossWOZ 转换出来的真实中文对话条目。"),
+    ("你是什么模型", "我是 SinAI，字符级 Transformer 加知识库检索，全部只用 NumPy 手写。"),
+    ("你能干什么", "我能聊天、按知识库回答事实问题，还能做回归和分类预测。"),
+    ("语料从哪来", "除内置对话外，语料来自清华 CrossWOZ 中文对话数据集，用 prepare_crosswoz.py 转换。"),
+    ("CrossWOZ是什么", "CrossWOZ 是清华发布的中文跨域任务型对话数据集，有 5012 段对话、8.4 万轮发言。"),
+    ("用了多少语料", "内置对话 52 句，CrossWOZ 转换出 38767 组真实问答，合计约 7.8 万行训练语料。"),
+]
+
+
+def _load_external_corpus():
+    if not os.path.exists(_CROSSWOZ_CORPUS_PATH):
+        return []
+    with open(_CROSSWOZ_CORPUS_PATH, encoding="utf-8") as handle:
+        return [line.strip() for line in handle if line.strip()]
+
+
+def _load_external_knowledge():
+    if not os.path.exists(_CROSSWOZ_KNOWLEDGE_PATH):
+        return []
+    with open(_CROSSWOZ_KNOWLEDGE_PATH, encoding="utf-8") as handle:
+        pairs = json.load(handle)
+    return [tuple(pair) for pair in pairs if len(pair[1].strip()) >= 6]
+
+
+EXTERNAL_CORPUS = _load_external_corpus()
+EXTERNAL_KNOWLEDGE = _load_external_knowledge()
+
+# 内置对话重复几次，保住「你好」这类项目自身的接话风格。
+CORPUS = BASE_CORPUS * 12 + EXTERNAL_CORPUS
+KNOWLEDGE = BASE_KNOWLEDGE + EXTERNAL_KNOWLEDGE
+
+# 训练语料来源标记，供启动信息展示
+CORPUS_SOURCES = {
+    "内置对话": len(BASE_CORPUS) * 12,
+    "CrossWOZ": len(EXTERNAL_CORPUS),
+}
+
+
+class CharTokenizer:
+    """字符级编码器：0=PAD, 1=BOS, 2=EOS，其余字符按出现顺序编号。"""
+
+    def __init__(self, texts):
+        chars = sorted(set("".join(texts)))
+        self.id2char = ["<pad>", "<bos>", "<eos>"] + chars
+        self.char2id = {char: index for index, char in enumerate(self.id2char)}
+
+    @property
+    def vocab_size(self):
+        return len(self.id2char)
+
+    def encode(self, text, add_bos=False, add_eos=False):
+        ids = [self.char2id[ch] for ch in text if ch in self.char2id]
+        if add_bos:
+            ids = [BOS] + ids
+        if add_eos:
+            ids = ids + [EOS]
+        return ids
+
+    def decode(self, ids):
+        return "".join(self.id2char[i] for i in ids
+                       if 0 <= i < len(self.id2char) and self.id2char[i] not in ("<pad>", "<bos>", "<eos>"))
+
+
+def _bigrams(text):
+    cleaned = "".join(ch for ch in text if not ch.isspace())
+    return set(cleaned[i:i + 2] for i in range(len(cleaned) - 1)) or {cleaned}
+
+
+class KnowledgeRetriever:
+    """基于字符 bigram Jaccard 的轻量检索器，给问答提供知识来源。"""
+
+    def __init__(self, pairs=KNOWLEDGE, threshold=0.16, prefer=BASE_KNOWLEDGE):
+        # 预计算 bigram；同时记住哪些是内置条目，检索时让它们优先于外部数据
+        preferred = set(prefer)
+        self.entries = [(q, a, _bigrams(q + a), _bigrams(q), (q, a) in preferred)
+                        for q, a in pairs]
+        self.threshold = float(threshold)
+
+    def retrieve(self, query, top_k=1):
+        q_grams = _bigrams(query)
+        if not q_grams:
+            return []
+        scored = []
+        for question, answer, grams, question_grams, is_base in self.entries:
+            inter = len(q_grams & grams)
+            union = len(q_grams | grams)
+            score = inter / union if union else 0.0
+            # 问题文本命中额外加权，避免长答案稀释相似度
+            score += 0.35 * len(q_grams & question_grams) / max(len(q_grams | question_grams), 1)
+            scored.append((score, question, answer, is_base))
+        scored.sort(key=lambda item: item[0], reverse=True)
+        # 内置知识命中就用内置的，避免外部语料的模板相似度抢答
+        for allow_base in (True, False):
+            hits = [item for item in scored
+                    if item[0] >= self.threshold and item[3] == allow_base]
+            if hits:
+                return [(score, question, answer) for score, question, answer, _ in hits[:top_k]]
+        return []
+
+
+def build_corpus_ids(tokenizer):
+    """把语料编码成一条 id 序列，句与句之间插入 EOS。"""
+    ids = []
+    for line in CORPUS:
+        ids.extend(tokenizer.encode(line, add_eos=True))
+    return np.array(ids, dtype=np.int64)
+
+
+_CORPUS_GRAMS = None
+
+
+def retrieve_chat_reply(query, threshold=0.12):
+    """兜底接话：找语料里最相似的一句，返回它的下一句。"""
+    global _CORPUS_GRAMS
+    if _CORPUS_GRAMS is None:
+        _CORPUS_GRAMS = [_bigrams(line) for line in CORPUS]
+    q_grams = _bigrams(query)
+    best_score, best_index = 0.0, None
+    for index, grams in enumerate(_CORPUS_GRAMS):
+        union = len(q_grams | grams)
+        score = len(q_grams & grams) / union if union else 0.0
+        if score > best_score:
+            best_score, best_index = score, index
+    if best_score >= threshold and best_index is not None and best_index + 1 < len(CORPUS):
+        candidate = CORPUS[best_index + 1]
+        # 分类/推理题的答案是「体育」「是的」这类标签，检索到相似模板时
+        # 返回的标签和当前问题往往无关，宁可不答也不要给错答案。
+        label_question = any(key in query for key in
+                             ("选项", "哪方面", "类别", "是不是", "真的", "假的", "答案"))
+        if label_question and len(candidate) <= 6:
+            return None
+        return candidate
+    return None
