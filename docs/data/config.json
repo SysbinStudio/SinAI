@@ -1,0 +1,18 @@
+{
+  "appName": "SinAI CE",
+  "appVersion": "0.2.0",
+  "siteTagline": "纯 NumPy 手写神经网络 · 从 103K 到 72B · 社区驱动",
+  "perPage": 20,
+  "maxRevisions": 40,
+  "defaultTags": [
+    "NumPy",
+    "Transformer",
+    "手写",
+    "教程",
+    "架构",
+    "社区",
+    "Python"
+  ],
+  "adminUser": "admin",
+  "adminInitialPass": "sinai2026"
+}

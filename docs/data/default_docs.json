@@ -1,0 +1,88 @@
+{
+  "nodes": [
+    {
+      "id": "welcome",
+      "title": "欢迎来到 SinAI CE",
+      "desc": "纯 NumPy 手写神经网络的社区版文档中心",
+      "content": "# SinAI CE\n\n**SinAI CE** 是 SinAI 的社区驱动版本。核心代码与主线一致，但默认文档和词表都放在外部 JSON 里，社区可以直接改 JSON 来贡献内容，不需要碰 PHP 或 Python 源码。\n\n两个纯 NumPy 手写模型：\n\n1. **多任务网络**：共享主干 + 回归 / 二分类 / 三分类任务头；\n2. **对话模型**：字符级 Transformer + 多头因果注意力 + 检索增强问答。\n\n不依赖 PyTorch / TensorFlow / JAX / autograd；反向传播、注意力、损失、优化器全是手写的，只用到 NumPy 的矩阵乘法和随机数。\n\n## 版本与规模\n\n| 版本 | 说明 |\n| --- | --- |\n| `main` / 0.1.0 | 主线，带 CrossWOZ 语料和训练权重 |\n| `ce-community` / 0.2.0-ce | CE 社区版，词表与文档由社区维护 |\n\n模型规模从 103K 参数一路配置到 72B，但当前机器只有 8GB 内存，实际能训练的是 tiny 配置。",
+      "parent": null,
+      "order": 1,
+      "tags": [
+        "NumPy",
+        "社区"
+      ],
+      "createdAt": "2026-11-29 00:00:00",
+      "updatedAt": "2026-11-29 00:00:00"
+    },
+    {
+      "id": "quickstart",
+      "title": "快速开始",
+      "desc": "几分钟内跑起来：训练、评估、对话",
+      "content": "# 快速开始\n\n## 环境\n\n需要 Python 3.10+ 和 NumPy。仓库已在 `requirements.txt` 里声明依赖：\n\n```bash\npip install -r requirements.txt\n```\n\n## 多任务网络\n\n```bash\npython run.py train              # 训练并保存最佳权重\npython run.py eval               # 测试集评估\npython run.py demo               # 看预测样例\n```\n\n## 对话模型\n\n```bash\npython chat.py train --steps 1200   # 训练字符级 Transformer\npython chat.py ask \"什么是反向传播\"  # 问一句就走\npython chat.py window               # 进入交互式对话窗口\n```\n\n对话窗口支持 `/history`、`/clear`、`/config`、`/presets`、`/seed`、`/quit` 等命令，并保留最近几轮上下文。\n\n## 单元测试\n\n```bash\npython -m unittest discover -s tests -v\n```\n\n包含解析梯度 vs 数值梯度的有限差分校验，确认手写的反向传播数学上正确。",
+      "parent": "welcome",
+      "order": 1,
+      "tags": [
+        "教程",
+        "Python"
+      ],
+      "createdAt": "2026-11-29 00:00:00",
+      "updatedAt": "2026-11-29 00:00:00"
+    },
+    {
+      "id": "arch",
+      "title": "架构总览",
+      "desc": "两个模型的结构与数据流",
+      "content": "# 架构总览\n\n项目里有两套独立的网络，共用同一批手写基础组件（层、激活、损失、优化器）。\n\n## 多任务网络\n\n4 维输入拼接 3 维任务 one-hot，经过两层共享隐藏层（64 → 64），再接三个独立任务头。三个任务的梯度累加到同一套主干参数上，一次统一更新，所以主干学到的是跨任务通用特征。\n\n## 对话模型\n\n字符级 Transformer：Embedding → 多层 Pre-LN TransformerBlock → 最终 LayerNorm → 输出头。每个 block 内含多头因果自注意力（Q/K/V 投影、缩放点积、上三角掩码）和 FFN。\n\n生成时逐字采样，配合温度参数；应答层融合三路来源并标注：`[知识库]` 检索、`[生成]` 模型输出、`[语料]` 兜底。\n\n## 手写组件清单\n\n- `core.py`：Linear、ReLU、Tanh、Sigmoid、Sequential、softmax\n- `losses.py`：MSE、BCEWithLogits、CrossEntropy\n- `optim.py`：动量 SGD、Adam\n- `chat/layers.py`：Embedding、LayerNorm、MultiHeadAttention、TransformerBlock\n- `chat/train.py`：训练循环、余弦衰减、EMA 平滑、最优权重恢复、自回归生成",
+      "parent": "welcome",
+      "order": 2,
+      "tags": [
+        "架构",
+        "Transformer"
+      ],
+      "createdAt": "2026-11-29 00:00:00",
+      "updatedAt": "2026-11-29 00:00:00"
+    },
+    {
+      "id": "multitask",
+      "title": "多任务网络",
+      "desc": "共享主干 + 三个任务头的设计与实测结果",
+      "content": "# 多任务网络\n\n## 设计\n\n输入是 4 维数值特征，拼上 3 维任务 one-hot 后送进共享主干。主干是两层全连接（64 → 64），后面挂三个任务头：\n\n- 回归头：输出 1 维，MSE 损失；\n- 二分类头：输出 1 维 logit，BCEWithLogits 损失；\n- 三分类头：输出 3 维 logit，CrossEntropy 损失。\n\n反向传播时，三个任务的梯度累加到同一套主干参数，统一更新。\n\n## 实测结果\n\n合成数据上的测试集指标：\n\n| 任务 | 指标 |\n| --- | --- |\n| 回归 | RMSE 0.1201 |\n| 二分类 | 准确率 95.83% |\n| 三分类 | 准确率 94.17% |\n\n## 加第四个任务\n\n按 README 的步骤改 4 处：数据生成加一列目标、模型加一个任务头、训练循环加一路损失与权重、CLI 加参数。主干、反向传播、优化器、保存加载都不用动。",
+      "parent": "arch",
+      "order": 1,
+      "tags": [
+        "NumPy",
+        "架构"
+      ],
+      "createdAt": "2026-11-29 00:00:00",
+      "updatedAt": "2026-11-29 00:00:00"
+    },
+    {
+      "id": "transformer",
+      "title": "字符级 Transformer",
+      "desc": "注意力实现、训练技巧与语料来源",
+      "content": "# 字符级 Transformer\n\n## 配置\n\n当前实际训练的配置：词表 2462，`dim=64 / heads=4 / layers=2 / ff=128`，参数量 390,302。权重保存在 `checkpoints/chat.npz`。\n\n## 手写注意力\n\n`MultiHeadAttention` 里实现了 Q/K/V 投影、缩放点积、上三角因果掩码、多头拆分与合并，反向传播的公式全部手写，并用有限差分校验过。\n\n## 训练稳定性\n\n早期日志出现过末段 loss 反弹（1000 步 2.08、1200 步回到 2.31）。原因是固定学习率 0.003 没有衰减，加上单 batch 抖动。现在改成：\n\n- 余弦学习率衰减：0.003 → 0.0003；\n- EMA 平滑 loss，日志同时打印单步和平滑值；\n- 训练结束恢复平滑 loss 最低的权重。\n\n重训 1200 步后平滑 loss 从 8.94 降到 2.02（困惑度约 7.6）。\n\n## 语料\n\n来自 [CrossWOZ](https://github.com/thu-coai/CrossWOZ)：5012 段真实中文任务型对话、84692 轮，转换成 38767 组问答。内置对话仍保留，避免被领域语料淹没。",
+      "parent": "arch",
+      "order": 2,
+      "tags": [
+        "Transformer",
+        "架构"
+      ],
+      "createdAt": "2026-11-29 00:00:00",
+      "updatedAt": "2026-11-29 00:00:00"
+    },
+    {
+      "id": "community",
+      "title": "CE 社区版与贡献",
+      "desc": "词表与文档都交给社区维护",
+      "content": "# CE 社区版与贡献\n\n## 社区词表\n\nCE 分支不内置固定词表。`CharTokenizer` 会读取 `community/vocab.json`，把里面的单字符并入词表；文件不存在时与主线完全等价。\n\n加载器只接受单字符，自动过滤词语、空白和控制字符。加入罕见字符后词表会相应扩容。\n\n## 社区文档\n\n本文档系统的数据全部来自外部 JSON，社区贡献不需要改 PHP：\n\n| 文件 | 作用 |\n| --- | --- |\n| `docs/data/config.json` | 站点名称、版本、标语、分页、默认标签、初始管理员账号 |\n| `docs/data/default_docs.json` | 首次启动写入的默认章节 |\n| `docs/data/docs.json` | 运行时章节数据（后台编辑后写入） |\n| `docs/data/tags.json` | 运行时标签库 |\n| `docs/data/revisions.json` | 修订历史 |\n| `docs/data/admin.json` | 管理员账号（密码为 hash） |\n\n## 贡献流程\n\n1. 从 `community/vocab_template.json` 复制出 `vocab.json`，填入字符和来源；\n2. 需要改文档时，改 `docs/data/default_docs.json` 或直接在后台编辑；\n3. 跑一遍 `python -m unittest discover -s tests -v`；\n4. 向 `ce-community` 分支提交 PR。\n\n注意：只提交字符表和文档 JSON，不要提交受版权保护的原始语料。详见仓库根目录的 `CONTRIBUTING.md`。\n\n## 安全提醒\n\n`data/` 目录含管理员初始密码，部署时请确保 Web 服务器禁止直接访问该目录（Apache 下系统会自动写 `.htaccess`）。登录后请立即修改密码。",
+      "parent": null,
+      "order": 2,
+      "tags": [
+        "社区",
+        "教程"
+      ],
+      "createdAt": "2026-11-29 00:00:00",
+      "updatedAt": "2026-11-29 00:00:00"
+    }
+  ]
+}

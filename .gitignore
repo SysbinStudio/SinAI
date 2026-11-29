@@ -11,5 +11,12 @@ data/crosswoz/crosswoz_knowledge.json
 data/crosswoz/train.log
 data/*.log
 
+# 文档系统运行时数据由首次启动从外部 JSON 生成，不入库
+docs/data/admin.json
+docs/data/tags.json
+docs/data/docs.json
+docs/data/revisions.json
+docs/data/.htaccess
+
 # 工作区记忆与会话数据
 .workbuddy/
