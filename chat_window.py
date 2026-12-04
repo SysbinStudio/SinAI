@@ -15,8 +15,14 @@ from sinai_nn.chat import (
     CharTokenizer, KnowledgeRetriever, acceptable_generation, load_chat_model,
 )
 from sinai_nn.chat.config import get_preset, list_presets
-from sinai_nn.chat.data import CORPUS, retrieve_chat_reply
+from sinai_nn.chat.data import (
+    CORPUS, greeting_reply, is_latin_heavy, retrieve_chat_reply,
+)
+from sinai_nn.chat.reasoning import (
+    classify_question, format_trace, is_reliable_hit, reason,
+)
 from sinai_nn.chat.train import generate
+from sinai_nn.paths import project_path
 from sinai_nn.utils import set_seed
 
 WIDTH = 70
@@ -45,6 +51,9 @@ def print_help():
         ("/history",  "显示对话历史"),
         ("/clear",    "清空对话历史"),
         ("/config",   "显示当前模型配置"),
+        ("/reason 问题", "思维链 + Web 检索推理（显示轨迹）"),
+        ("/web on|off", "切换自动推理（知识库未命中时尝试联网）"),
+        ("/trace",    "查看上一轮自动推理的轨迹"),
         ("/presets",  "列出所有规模预设（含 72B）"),
         ("/reset",    "重新加载模型"),
         ("/seed N",   "设置随机种子"),
@@ -94,6 +103,7 @@ class ChatWindow:
         self.conversation = Conversation(max_turns=args.context_turns)
         self.seed = args.seed
         self.turn = 0
+        self.auto_reason = getattr(args, "auto_reason", False)
         self.load_model()
 
     def load_model(self):
@@ -105,9 +115,25 @@ class ChatWindow:
         parts = []
 
         hits = self.retriever.retrieve(query)
-        if hits:
-            # 有据可查时直接给知识库答案，不再叠加小模型的拼贴生成
+        if hits and is_reliable_hit(query, hits[0][0]):
+            # 高相关度命中才直接采用；低分命中交给后面的生成/推理兜底
             return [("知识库", hits[0][2])]
+
+        # 英文寒暄和纯英文输入属于中文字符级模型的分布外，直接走安全回复
+        greeting = greeting_reply(query)
+        if greeting:
+            return [("语料", greeting)]
+        if is_latin_heavy(query):
+            return [("语料", "我主要用中文对话。试试「你好」，或者问我这个项目本身的问题。")]
+
+        # 开启自动推理后，事实/定义/原因类问题直接走思维链：
+        # 小模型常给出「类型的，推荐给我吗？」这类通顺但无意义的接话，
+        # 比联网证据更不可信。
+        if self.auto_reason and classify_question(query) in ("定义", "事实", "原因", "比较"):
+            answer, trace = reason(query)
+            if answer:
+                self.last_trace = trace
+                return [("推理", answer)]
 
         # 带上最近上下文作为 prompt
         context = self.conversation.context() if self.args.context else ""
@@ -121,7 +147,7 @@ class ChatWindow:
                 temperature=self.args.temperature + 0.15 * attempt,
                 seed=self.seed + self.turn * 3 + attempt,
             ).strip()
-            if acceptable_generation(candidate):
+            if acceptable_generation(candidate, query=query):
                 generated = candidate
                 break
 
@@ -131,6 +157,12 @@ class ChatWindow:
             fallback = retrieve_chat_reply(query)
             if fallback:
                 parts.append(("语料", fallback))
+            elif self.auto_reason:
+                # 生成和语料都没接住时，交给思维链 + Web 检索兜底
+                answer, trace = reason(query)
+                if answer:
+                    parts.append(("推理", answer))
+                    self.last_trace = trace
         return parts
 
     def run(self):
@@ -185,6 +217,34 @@ class ChatWindow:
             print(f"词表: {self.tokenizer.vocab_size}  温度: {self.args.temperature}  "
                   f"种子: {self.seed}  上下文轮数: {self.args.context_turns}")
             print(rule())
+        elif cmd == "/reason":
+            question = arg.strip()
+            if not question:
+                print(color("用法: /reason 问题，例如 /reason Python 是什么", "red"))
+                return
+            answer, trace = reason(question)
+            print(color("推理轨迹：", "bold"))
+            print(format_trace(trace))
+            print()
+            tag = color("[推理]", "yellow")
+            print(f"{color('小AI', 'green')} {tag}: {answer or '（没有找到可靠证据，试试换个问法）'}")
+            self.conversation.add("user", question)
+            if answer:
+                self.conversation.add("assistant", answer)
+        elif cmd == "/web":
+            mode = arg.strip().lower()
+            if mode in ("on", "off"):
+                self.auto_reason = mode == "on"
+                print(color(f"自动联网推理已{'开启' if self.auto_reason else '关闭'}", "dim"))
+            else:
+                print(color("用法: /web on  或  /web off", "red"))
+        elif cmd == "/trace":
+            trace = getattr(self, "last_trace", None)
+            if trace:
+                print(color("推理轨迹：", "bold"))
+                print(format_trace(trace))
+            else:
+                print(color("（本轮没有推理轨迹）", "dim"))
         elif cmd == "/presets":
             list_presets()
         elif cmd == "/reset":
@@ -210,7 +270,8 @@ class ChatWindow:
         print(f"  参数: {sum(p.size for _, p, _ in self.model.parameters()):,}")
         print(f"  回复标注: {color('[知识库]', 'blue')} 有依据  "
               f"{color('[生成]', 'yellow')} 字符级模型  "
-              f"{color('[语料]', 'green')} 兜底")
+              f"{color('[语料]', 'green')} 兜底  "
+              f"{color('[推理]', 'yellow')} 思维链+Web")
         print(f"  输入 {color('/help', 'cyan')} 查看命令，{color('/quit', 'cyan')} 退出")
         print(color(rule("═"), "cyan"))
         print()
@@ -218,12 +279,14 @@ class ChatWindow:
 
 def main():
     parser = argparse.ArgumentParser(description="SinAI 命令行对话窗口")
-    parser.add_argument("--model", default="checkpoints/chat.npz")
+    parser.add_argument("--model", default=project_path("checkpoints", "chat.npz"))
     parser.add_argument("--temperature", type=float, default=0.8)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--max-new", type=int, default=30)
     parser.add_argument("--context-turns", type=int, default=8)
     parser.add_argument("--no-context", action="store_true", help="关闭多轮上下文")
+    parser.add_argument("--auto-reason", action="store_true",
+                        help="知识库和语料都没接住时自动尝试联网推理")
     args = parser.parse_args()
     args.context = not args.no_context
     set_seed(args.seed)

@@ -41,6 +41,99 @@ python chat_window.py
 python -m unittest discover -s tests -v
 ```
 
+## 模型规模与断点续训
+
+> 训练请从**项目根目录**运行 `python chat.py train`。`sinai_nn/chat/train.py` 是内部模块，虽然也支持直接 `python sinai_nn/chat/train.py` 跑一个简化训练，但没有规模预设等完整功能，容易因为它报相对导入错误——那通常意味着启动文件选错了。
+
+`chat.py train` 支持规模预设，不用手敲一堆结构参数：
+
+```bash
+python chat.py train --preset tiny      # 39 万参数，秒级
+python chat.py train --preset balanced  # 2778 万参数，本机实测甜点
+python chat.py reason "问题"            # 推理功能与模型规模无关
+```
+
+`--preset` 只覆盖命令行里没显式指定的参数，所以可以微调：
+
+```bash
+python chat.py train --preset balanced --layers 6  # 用预设的其他值，但只跑 6 层
+```
+
+本机（8GB 内存 / 4 核）实测速度，batch=16、seq=48：
+
+| 预设 | 参数量 | 训练内存 | 速度 | 500 步耗时 |
+|---|---|---|---|---|
+| tiny | 39 万 | <0.01 GB | 0.01s/步 | 秒级 |
+| balanced | **2778 万** | 0.41 GB | 7.0s/步 | **约 58 分钟** |
+| medium | 1.1 亿 | 1.65 GB | 15.8s/步 | 5+ 小时 |
+| large / 70b / 72b | 53 亿+ | 79 GB+ | — | 本机跑不动 |
+
+`balanced` 是当前 39 万参数的 71 倍。再往上不是装不进内存，而是**算力不够**：注意力是 O(n²·d)，层数叠上去代价非线性（8 层→10 层，速度从 7s 涨到 14.8s）。
+
+长训练支持断点续训——默认每 25 步存一次，中断后接着跑：
+
+```bash
+python chat.py train --preset balanced --steps 500 \
+  --resume checkpoints/chat.resume.npz \
+  --output checkpoints/chat_balanced.npz
+```
+
+**随时可以按 `Ctrl+C` 安全停止**：程序会捕获信号，把已完成的最新一步存成断点再退出（不会像强杀那样丢进度），下次用同一条命令加 `--resume` 就接着跑。终端里直接关窗口或强杀进程则来不及存盘，最多丢到上一个存档点。
+
+断点文件含模型参数、Adam 一阶/二阶矩、RNG 状态和已完成步数，恢复后学习率按**新的总步数**重新计算余弦曲线。想换一个总步数继续跑也可以（比如先跑 200 步试水，再改成 500 步续训）。`--save-every` 可调存档间隔，设 0 关闭。
+
+用不同模型聊天：
+
+```bash
+python chat_window.py --model checkpoints/chat_balanced.npz
+```
+
+## 思维链 + Web 检索推理
+
+小模型本身不会推理，所以这里用的是**显式流程**：理解问题 → 拆检索词 → 查离线知识库和网页 → 按相关度筛证据 → 从证据里抽答案。每一步都会打印出来，可以检查它是不是在瞎猜。
+
+```bash
+# 命令行问一句，带推理轨迹
+python chat.py reason "Python 是什么" --show-trace
+
+# 只用离线知识库，不联网
+python chat.py reason "用了什么框架" --no-web
+```
+
+对话窗口里：
+
+```
+/reason Python 是什么   # 临时推理一次，显示完整轨迹
+/web on                 # 打开自动推理：知识库和语料都没接住时才联网
+/web off                # 关掉自动推理（默认关）
+/trace                  # 查看上一轮自动推理的轨迹
+```
+
+实现细节：
+
+- `sinai_nn/chat/web.py`：纯标准库，urllib 直连 Bing 搜索页解析标题/摘要/链接；带 1 小时磁盘缓存、代理失败自动直连、任何异常静默降级。不引入新依赖。
+- `sinai_nn/chat/reasoning.py`：问题分类、检索词改写、bigram 证据打分、答案句抽取；离线知识库答案优先且直接采用，避免被网页证据淹没。
+- 网络不可用时完整降级到离线知识库，对话不会报错或卡住。
+
+**边界**：这是流程上的推理，不是模型真的"想明白了"。答案质量取决于检索结果，可能过时或有误；每条 Web 答案都附来源链接，请自行核对。缓存写在 `data/web_cache/`（已加入 `.gitignore`）。
+
+## 在 VS Code 里跑不起来？
+
+这台机器装了好几个 Python：VS Code 默认挑中的 3.15 和 WindowsApps 存根都**没有 NumPy**，会报 `ModuleNotFoundError: No module named 'numpy'` 或 `Python was not found; run without arguments to install from the Microsoft Store`。只有 WorkBuddy 自带的 3.13 装了 NumPy 2.5.5，对话窗口已在那个解释器下实测通过。
+
+项目里已经放好 `.vscode/settings.json`，把解释器固定到验证过的 3.13。重新打开 `G:/SinAI` 文件夹（或重载窗口）即可；前提是 VS Code 装了 Microsoft 的 Python 扩展，否则这些设置不生效。这个文件含本机路径，已加入 `.gitignore`，不会提交到 GitHub。重新打开后如果还是不对，命令面板执行 `Python: Select Interpreter`，手动选带 NumPy 的 3.13。
+
+换机器或仍不生效时二选一：
+
+1. VS Code 右下角选解释器 → 选装了 NumPy 的那个；在集成终端执行 `python -c "import numpy"` 确认能打印版本。
+2. 给当前选中的解释器装依赖：`python -m pip install -r requirements.txt`。
+
+另外三个常见坑：
+
+- **建议打开 `G:/SinAI` 文件夹**，但已不再强制要求工作目录：模型、语料、知识库路径现在都由 `sinai_nn/paths.py` 相对项目根解析，从任意目录启动都能找到 `checkpoints/` 和 `data/`。
+- **`chat_window.py` 是交互式窗口**，启动后停在 `你>` 等输入是正常的，不是卡死。输入 `/help` 看命令，`/quit` 退出。
+- **`run.py` / `chat.py` 不带参数只打印帮助**。要写 `python run.py train`、`python chat.py talk` 或 `python chat_window.py`。
+
 ## 社区词表怎么用
 
 ```bash
@@ -101,6 +194,10 @@ cd docs && php -S 127.0.0.1:8080
 
 - 仍是**字符级**小模型，不是通用智能；语料决定它能聊什么。
 - 对话应答是检索 + 生成混合：有知识命中直接给知识库答案；生成不合格就退回语料检索。大多数回复来自 `[知识库]` / `[语料]`，这是刻意的取舍。
+- 纯英文输入不再交给生成模型：词表里虽有英文字母，但模型只学过中文任务型对话，`hello` 会被接成酒店/餐厅名碎片。现在常见英文寒暄直接回中文，其余英文输入给出能力提示；含中文的混合输入（如「Python 是什么」）仍走正常流程。
+- 已知不足：知识库是轻量 bigram 检索，短句或泛化问法偶尔会误命中 CrossWOZ 的领域条目；生成小模型的回复仍不稳定，遇到不相关的输出直接换个说法即可。
+- 推理走的是"检索证据 + 规则筛选"流程，不是模型内生的逻辑推理；复杂多跳问题（需要跨多条证据推导）目前拆不动。
+- `balanced` 档 2778 万参数是本机实测能训练的上限附近；参数变多不等于变聪明——语料仍是那 7.8 万行 CrossWOZ，模型容量大了也学不出更多知识，只是拟合得更细。
 - 72B 配置只是架构支持（精确参数量计算 + memmap 分片），这台 8GB 机器跑不动；详见主线 README 的规模章节。
 
 ---

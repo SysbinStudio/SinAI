@@ -9,8 +9,9 @@ from sinai_nn import (
     MSELoss, MultiTaskNet, SGD, Trainer, load_model, save_model, set_seed,
 )
 from sinai_nn.data import TASK_NAMES
+from sinai_nn.paths import project_path
 
-DEFAULT_MODEL = "checkpoints/best.npz"
+DEFAULT_MODEL = project_path("checkpoints", "best.npz")
 
 
 def build_model(args):

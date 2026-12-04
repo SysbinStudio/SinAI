@@ -1,14 +1,50 @@
-"""字符级 Transformer 的训练、生成与权重持久化。"""
+"""字符级 Transformer 的训练、生成与权重持久化。
 
+既可作为包内模块导入（``from sinai_nn.chat.train import ...``），
+也可直接用 ``python sinai_nn/chat/train.py`` 跑一个默认训练。
+"""
+
+import json
 import math
 import os
+import signal
+import sys
+import threading
 
 import numpy as np
 
-from ..losses import CrossEntropyLoss
-from ..optim import Adam
-from .data import BOS, EOS, CharTokenizer, CORPUS, build_corpus_ids
-from .model import CharTransformer
+# 直接运行本文件时没有父包，相对导入会失败。把项目根加进 sys.path 后
+# 改用绝对导入，import 方式与作为模块导入时保持一致。
+if __package__ in (None, ""):
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+    from sinai_nn.losses import CrossEntropyLoss
+    from sinai_nn.optim import Adam
+    from sinai_nn.paths import resolve_existing
+    from sinai_nn.chat.data import BOS, EOS, CharTokenizer, CORPUS, build_corpus_ids
+    from sinai_nn.chat.model import CharTransformer
+else:
+    from ..losses import CrossEntropyLoss
+    from ..optim import Adam
+    from ..paths import resolve_existing
+    from .data import BOS, EOS, CharTokenizer, CORPUS, build_corpus_ids
+    from .model import CharTransformer
+
+
+# 优雅停止：收到 Ctrl+C / SIGTERM 时置位，训练循环在下一步存盘后退出。
+_STOP_EVENT = threading.Event()
+
+
+def _install_stop_handler():
+    """把 Ctrl+C 和 SIGTERM 转成停止请求，而不是直接杀进程。"""
+    def _on_signal(signum, frame):
+        _STOP_EVENT.set()
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            signal.signal(sig, _on_signal)
+        except (ValueError, OSError):
+            pass  # 非主线程或平台不支持时忽略
+    _STOP_EVENT.clear()
 
 
 def sample_batch(ids, batch_size, seq_len, rng):
@@ -19,9 +55,55 @@ def sample_batch(ids, batch_size, seq_len, rng):
     return x, y
 
 
+def save_checkpoint(path, model, optimizer, step, rng, smooth, best_smooth, history):
+    """保存断点：模型参数 + Adam 状态 + 进度 + RNG，支持中途恢复。"""
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    payload = {"step": np.array(step), "rng_state": _rng_state(rng),
+               "smooth": np.array(smooth if smooth is not None else 0.0),
+               "best_smooth": np.array(best_smooth),
+               "history": np.asarray(history, dtype=np.float64)}
+    for i, (_, param, _) in enumerate(model.parameters()):
+        payload[f"p{i}"] = param
+        payload[f"m{i}"] = optimizer.m[i]
+        payload[f"v{i}"] = optimizer.v[i]
+    np.savez(path, **payload)
+    return path
+
+
+def _rng_state(rng):
+    """PCG64 state 含 128 位整数，用 JSON 字符串存进 npz。"""
+    state = rng.bit_generator.state
+    encoded = {
+        "bit_generator": state["bit_generator"],
+        "state": {k: f"int:{v}" for k, v in state["state"].items()},
+        "has_uint32": state["has_uint32"],
+        "uinteger": state["uinteger"],
+    }
+    return np.array(json.dumps(encoded), dtype=np.str_)
+
+
+def _restore_rng(rng, raw):
+    encoded = json.loads(str(raw))
+    state = rng.bit_generator.state
+    state["bit_generator"] = encoded["bit_generator"]
+    state["state"] = {k: int(v[4:]) if v.startswith("int:") else v
+                      for k, v in encoded["state"].items()}
+    state["has_uint32"] = encoded["has_uint32"]
+    state["uinteger"] = encoded["uinteger"]
+    rng.bit_generator.state = state
+
+
 def train_chat_model(model, tokenizer, steps=400, batch_size=16, seq_len=48,
                      lr=0.003, log_every=50, seed=42, verbose=True,
-                     lr_decay=True, restore_best=True):
+                     lr_decay=True, restore_best=True,
+                     resume_from=None, save_every=0):
+    """训练对话模型。
+
+    ``resume_from`` 指向 ``save_checkpoint`` 写出的 .npz，恢复后接着上次步数训练。
+    ``save_every>0`` 时每 N 步写一次断点（写到 ``resume_from`` 或 ``save_path``）。
+    """
+    _install_stop_handler()
     ids = build_corpus_ids(tokenizer)
     rng = np.random.default_rng(seed)
     optimizer = Adam(model.parameters(), lr=lr)
@@ -30,8 +112,40 @@ def train_chat_model(model, tokenizer, steps=400, batch_size=16, seq_len=48,
     smooth = None
     best_smooth = float("inf")
     best_params = None
+    start_step = 1
 
-    for step in range(1, int(steps) + 1):
+    if resume_from and os.path.exists(resume_from):
+        with np.load(resume_from, allow_pickle=False) as data:
+            start_step = int(data["step"]) + 1
+            _restore_rng(rng, data["rng_state"])
+            smooth = float(data["smooth"]) or None
+            best_smooth = float(data["best_smooth"])
+            history = [float(x) for x in data["history"]]
+            params = list(model.parameters())
+            for i, (_, param, _) in enumerate(params):
+                param[...] = data[f"p{i}"]
+                optimizer.m[i] = data[f"m{i}"].copy()
+                optimizer.v[i] = data[f"v{i}"].copy()
+            optimizer.t = start_step - 1
+        if verbose:
+            print(f"从断点恢复：已完成 {start_step - 1} 步，继续训练到 {steps} 步")
+
+    if start_step > steps:
+        if verbose:
+            print(f"断点已完成 {start_step - 1} 步，无需继续")
+        return history
+
+    for step in range(start_step, int(steps) + 1):
+        # 收到停止请求：把已完成的最新一步存成断点，然后干净退出。
+        if _STOP_EVENT.is_set():
+            done = step - 1
+            if done >= start_step - 1 and resume_from:
+                save_checkpoint(resume_from, model, optimizer, done, rng,
+                                smooth, best_smooth, history)
+            if verbose:
+                print(f"\n收到停止请求，已在第 {done} 步存盘 → {resume_from}")
+            break
+
         # 余弦衰减：前期大步学，后期小步收敛，避免末段 loss 反弹
         if lr_decay:
             progress = (step - 1) / max(int(steps) - 1, 1)
@@ -51,9 +165,15 @@ def train_chat_model(model, tokenizer, steps=400, batch_size=16, seq_len=48,
             best_smooth = smooth
             best_params = [param.copy() for _, param, _ in model.parameters()]
 
-        if verbose and (step == 1 or step % log_every == 0 or step == steps):
+        if verbose and (step == start_step or step % log_every == 0 or step == steps):
             print(f"step {step:04d}/{steps}  loss={loss:.4f}  smooth={smooth:.4f}  "
                   f"lr={optimizer.lr:.5f}  ppl={min(np.exp(loss), 1e6):.1f}")
+
+        if save_every and step % save_every == 0 and step < steps:
+            target = resume_from or "checkpoints/chat.resume.npz"
+            save_checkpoint(target, model, optimizer, step, rng, smooth, best_smooth, history)
+            if verbose:
+                print(f"  断点已保存 → {target}")
 
     if best_params is not None:
         for (_, param, _), snapshot in zip(model.parameters(), best_params):
@@ -87,8 +207,19 @@ BAD_GENERATION_MARKERS = (
 )
 
 
-def acceptable_generation(text, max_chars=60):
-    """生成结果是否值得展示：干净、有开头、不循环重复。"""
+# 生成结果里常见的场所名模板碎片：CrossWOZ 是订酒店/找餐厅的任务型对话，
+# 分布外输入经常把这些片段拼出来，和当前问题毫无关系。
+LOCATION_TEMPLATE_MARKERS = (
+    "店)", "店、", "店，", "门店", "分店", "(店", "周边", "号院", "号楼", "地址是",
+)
+LOCATION_QUERY_HINTS = (
+    "吃", "饭", "餐", "酒店", "住", "附近", "地址", "推荐", "哪", "店", "馆",
+    "去", "订", "找",
+)
+
+
+def acceptable_generation(text, max_chars=60, query=None):
+    """生成结果是否值得展示：干净、有开头、不循环重复、与输入相关。"""
     text = (text or "").strip()
     core = text.strip(" ，。、？！:;；\n\t")
     if not 2 <= len(core) <= max_chars:
@@ -99,6 +230,10 @@ def acceptable_generation(text, max_chars=60):
     if core[0] in "的地得了吧啊呢吗哦嗯嘛呀":
         return False
     if any(marker in text for marker in BAD_GENERATION_MARKERS):
+        return False
+    # 输入没问地址/餐厅却吐出「xx(xx店)、xx周边」，直接挡掉
+    if (query and any(marker in text for marker in LOCATION_TEMPLATE_MARKERS)
+            and not any(hint in query for hint in LOCATION_QUERY_HINTS)):
         return False
     # 小模型容易把同一个词反复拼，比如「评分，评分，评分是4.5分」
     grams = [core[i:i + 2] for i in range(len(core) - 1)]
@@ -117,6 +252,7 @@ def save_chat_model(model, tokenizer, path):
 
 
 def load_chat_model(path):
+    path = resolve_existing(path)
     with np.load(path, allow_pickle=False) as data:
         vocab_size, dim, n_heads, n_layers, ff_hidden, max_seq = data["config"].tolist()
         tokenizer = CharTokenizer([])
@@ -129,3 +265,38 @@ def load_chat_model(path):
             param[...] = data[f"p{i}"]
     model.zero_grad()
     return model, tokenizer
+
+
+def _main():
+    """直接运行本文件时的轻量入口；完整功能请用 ``python chat.py train``。"""
+    import argparse
+
+    parser = argparse.ArgumentParser(description="直接训练字符级对话模型")
+    parser.add_argument("--steps", type=int, default=400)
+    parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--seq-len", type=int, default=48)
+    parser.add_argument("--dim", type=int, default=64)
+    parser.add_argument("--heads", type=int, default=4)
+    parser.add_argument("--layers", type=int, default=2)
+    parser.add_argument("--ff-hidden", type=int, default=128)
+    parser.add_argument("--output", default="checkpoints/chat.npz")
+    parser.add_argument("--resume", default=None)
+    parser.add_argument("--save-every", type=int, default=25)
+    parser.add_argument("--log-every", type=int, default=50)
+    args = parser.parse_args()
+
+    tokenizer = CharTokenizer(CORPUS)
+    model = CharTransformer(tokenizer.vocab_size, dim=args.dim, n_heads=args.heads,
+                            n_layers=args.layers, ff_hidden=args.ff_hidden)
+    print(f"词表 {tokenizer.vocab_size}，语料 {len(CORPUS)} 句，开始训练")
+    print("按 Ctrl+C 可安全停止并存断点\n")
+    train_chat_model(model, tokenizer, steps=args.steps, batch_size=args.batch_size,
+                     seq_len=args.seq_len, log_every=args.log_every,
+                     resume_from=args.resume, save_every=args.save_every)
+    save_chat_model(model, tokenizer, args.output)
+    print(f"\n模型已保存到 {args.output}")
+    print("试一句：", generate(model, tokenizer, "你好", temperature=0.8))
+
+
+if __name__ == "__main__":
+    _main()

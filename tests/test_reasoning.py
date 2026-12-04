@@ -1,0 +1,140 @@
+"""思维链推理与 Web 检索的离线可测部分。
+
+网络请求全部用注入的假搜索器替代，测试不依赖外网。
+"""
+
+import os
+import tempfile
+import unittest
+
+from sinai_nn.chat.reasoning import (
+    build_search_queries, classify_question, extract_answer, format_trace,
+    reason, score_evidence,
+)
+from sinai_nn.chat.web import _parse_bing, web_search
+
+
+FAKE_RESULTS = [
+    {
+        "title": "Python（计算机编程语言）",
+        "url": "https://example.com/python",
+        "snippet": "2024年1月1日 · Python 是一种高级、通用、解释型开源编程语言，由 Guido van Rossum 于 1991 年首次发布。阅读更多",
+    },
+    {
+        "title": "Python 是什么？怎么装",
+        "url": "https://example.com/fake",
+        "snippet": "一、Python 是什么？ 简单说：Python 是一种编程语言。",
+    },
+]
+
+
+def fake_searcher(query, limit=5):
+    return FAKE_RESULTS[:limit]
+
+
+class TestQuestionUnderstanding(unittest.TestCase):
+    def test_classify(self):
+        self.assertEqual(classify_question("Python 是什么"), "定义")
+        self.assertEqual(classify_question("为什么天是蓝的"), "原因")
+        self.assertEqual(classify_question("A 和 B 的区别"), "比较")
+        self.assertEqual(classify_question("今天天气怎么样"), "事实")
+
+    def test_build_search_queries(self):
+        queries = build_search_queries("请问 Python 是什么？")
+        self.assertTrue(queries)
+        self.assertIn("请问 Python 是什么".replace("？", ""), queries[0])
+        self.assertTrue(any("定义" in item for item in queries))
+        self.assertEqual(len(queries), len(set(queries)))
+
+    def test_empty_query(self):
+        self.assertEqual(build_search_queries(""), [])
+
+
+class TestEvidenceScoring(unittest.TestCase):
+    def test_relevant_scores_higher(self):
+        query = "Python 是什么"
+        relevant = score_evidence(query, FAKE_RESULTS[0])
+        irrelevant = score_evidence(query, {"title": "今天天气", "snippet": "天气预报说今天有雨"})
+        self.assertGreater(relevant, irrelevant)
+
+    def test_offline_source_bonus(self):
+        item = {"title": "问", "snippet": "答", "source": "offline"}
+        plain = dict(item, source="web")
+        self.assertGreater(score_evidence("问", item), score_evidence("问", plain))
+
+    def test_extract_answer_prefers_definition(self):
+        answer = extract_answer("Python 是什么", FAKE_RESULTS)
+        self.assertIn("Python 是一种", answer)
+        self.assertNotIn("阅读更多", answer)
+        self.assertIn("https://", answer)
+
+    def test_extract_answer_skips_question_title(self):
+        title_only = [{"title": "Python 是什么？", "snippet": "一、Python 是什么？", "url": "u"}]
+        self.assertEqual(extract_answer("Python 是什么", title_only), "")
+
+
+class TestReasoningFlow(unittest.TestCase):
+    def test_trace_structure(self):
+        answer, trace = reason("Python 是什么", web_searcher=fake_searcher)
+        steps = [step for step, _ in trace]
+        self.assertIn("理解", steps)
+        self.assertIn("拆解", steps)
+        self.assertIn("检索", steps)
+        self.assertIn("筛选", steps)
+        self.assertIn("综合", steps)
+        self.assertTrue(answer)
+        self.assertIn("→", format_trace(trace))
+
+    def test_offline_only(self):
+        def forbidden(*args, **kwargs):
+            self.fail("use_web=False 时不应调用 web_searcher")
+
+        answer, trace = reason("用了什么框架", web_searcher=forbidden, use_web=False)
+        self.assertIn("NumPy", answer)
+        self.assertTrue(any("离线知识库命中" in detail for _, detail in trace))
+
+    def test_no_evidence_degrades_gracefully(self):
+        answer, trace = reason("一个完全无关的问题xyz", web_searcher=lambda *a, **k: [])
+        self.assertEqual(answer, "")
+        self.assertTrue(any("没有找到任何证据" in detail or "相关度太低" in detail
+                            for _, detail in trace))
+
+    def test_empty_query(self):
+        self.assertEqual(reason("", web_searcher=fake_searcher), ("", []))
+
+
+class TestWebParsing(unittest.TestCase):
+    def test_parse_bing_html(self):
+        page = '''
+        <li class="b_algo"><h2><a href="https://example.com/1">标题 A</a></h2>
+        <p>2024年1月1日 · 摘要 A</p></li>
+        <li class="b_algo"><h2><a href="https://example.com/2">标题 B</a></h2>
+        <p>摘要 B</p></li>
+        <li class="b_algo"><div>没有标题的结果</div></li>
+        '''
+        results = _parse_bing(page, limit=5)
+        self.assertEqual(len(results), 2)
+        self.assertEqual(results[0]["title"], "标题 A")
+        self.assertEqual(results[0]["url"], "https://example.com/1")
+        self.assertIn("摘要 B", results[1]["snippet"])
+
+    def test_parse_changed_layout_returns_empty(self):
+        self.assertEqual(_parse_bing("<html>结构变了</html>", limit=5), [])
+
+    def test_web_search_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            from sinai_nn.chat import web as web_module
+            original = web_module.CACHE_DIR
+            web_module.CACHE_DIR = tmp
+            try:
+                # web_search 内部直接调用 _fetch，这里只验证缓存读写本身
+                web_module._write_cache("cache test", FAKE_RESULTS)
+                cached = web_module._read_cache("cache test", max_age=3600)
+                self.assertEqual(cached, FAKE_RESULTS)
+                self.assertEqual(web_module._read_cache("cache test", max_age=0), [])
+            finally:
+                web_module.CACHE_DIR = original
+
+
+if __name__ == "__main__":
+    unittest.main()

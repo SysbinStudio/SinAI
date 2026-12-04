@@ -11,12 +11,18 @@ data/crosswoz/crosswoz_knowledge.json
 data/crosswoz/train.log
 data/*.log
 
+# Web 检索缓存（联网推理时生成）
+data/web_cache/
+
 # 文档系统运行时数据由首次启动从外部 JSON 生成，不入库
 docs/data/admin.json
 docs/data/tags.json
 docs/data/docs.json
 docs/data/revisions.json
 docs/data/.htaccess
+
+# VS Code 解释器路径是本机专属的，不入库
+.vscode/settings.json
 
 # 工作区记忆与会话数据
 .workbuddy/

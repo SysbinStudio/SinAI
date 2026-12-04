@@ -1,15 +1,21 @@
 """对话入口：python chat.py train / talk / ask"""
 
 import argparse
+import sys
 
 from sinai_nn.chat import (
     CharTokenizer, CharTransformer, KnowledgeRetriever, acceptable_generation,
     generate, load_chat_model, save_chat_model, train_chat_model,
 )
-from sinai_nn.chat.data import CORPUS, retrieve_chat_reply
+from sinai_nn.chat.data import (
+    CORPUS, greeting_reply, is_latin_heavy, retrieve_chat_reply,
+)
+from sinai_nn.chat.config import get_preset, list_presets
+from sinai_nn.chat.reasoning import format_trace, is_reliable_hit, reason
+from sinai_nn.paths import project_path
 from sinai_nn.utils import set_seed
 
-DEFAULT_CHAT_MODEL = "checkpoints/chat.npz"
+DEFAULT_CHAT_MODEL = project_path("checkpoints", "chat.npz")
 
 
 def model_from_args(args):
@@ -17,6 +23,7 @@ def model_from_args(args):
         vocab_size=CharTokenizer(CORPUS).vocab_size,
         dim=args.dim, n_heads=args.heads, n_layers=args.layers,
         ff_hidden=args.ff_hidden, max_seq=args.max_seq,
+        dtype=getattr(args, "dtype", "float64"),
     )
 
 
@@ -26,10 +33,12 @@ def command_train(args):
     model = model_from_args(args)
     print(f"词表大小 {tokenizer.vocab_size}")
     print(model.describe())
-    print(f"语料 {len(CORPUS)} 句，开始训练生成模型\n")
+    print(f"语料 {len(CORPUS)} 句，开始训练生成模型")
+    print("随时按 Ctrl+C 可安全停止：自动存断点，下次加 --resume 接着跑\n")
     train_chat_model(model, tokenizer, steps=args.steps, batch_size=args.batch_size,
                      seq_len=args.seq_len, lr=args.lr, log_every=args.log_every,
-                     seed=args.seed, lr_decay=not args.no_lr_decay)
+                     seed=args.seed, lr_decay=not args.no_lr_decay,
+                     resume_from=args.resume, save_every=args.save_every)
     save_chat_model(model, tokenizer, args.output)
     print(f"\n模型已保存到 {args.output}")
     print("试一句：", generate(model, tokenizer, "你好", temperature=0.8, seed=args.seed))
@@ -39,9 +48,16 @@ def build_answer(query, model, tokenizer, retriever, temperature=0.8, seed=None,
     """混合应答：先查知识库，再用生成模型接话。返回 [(来源, 内容), ...]。"""
     answer = []
     hits = retriever.retrieve(query)
-    if hits:
-        # 有据可查时直接给知识库答案，不再叠加小模型的拼贴生成
+    if hits and is_reliable_hit(query, hits[0][0]):
+        # 高相关度命中才直接采用；低分命中交给后面的生成/推理兜底
         return [("知识库", hits[0][2])]
+
+    # 英文寒暄和纯英文输入属于中文字符级模型的分布外，直接走安全回复
+    greeting = greeting_reply(query)
+    if greeting:
+        return [("语料", greeting)]
+    if is_latin_heavy(query):
+        return [("语料", "我主要用中文对话。试试「你好」，或者问我这个项目本身的问题。")]
 
     # 小模型容易吐 EOS 或拼出碎片，换几个种子和温度再试
     generated = ""
@@ -50,7 +66,7 @@ def build_answer(query, model, tokenizer, retriever, temperature=0.8, seed=None,
         try_temp = temperature + 0.15 * attempt
         candidate = generate(model, tokenizer, query, max_new=max_new,
                              temperature=try_temp, seed=try_seed).strip()
-        if acceptable_generation(candidate):
+        if acceptable_generation(candidate, query=query):
             generated = candidate
             break
 
@@ -62,6 +78,18 @@ def build_answer(query, model, tokenizer, retriever, temperature=0.8, seed=None,
         if fallback:
             answer.append(("语料", fallback))
     return answer
+
+
+def command_reason(args):
+    """思维链推理：拆解问题 → 检索网页 → 综合作答。"""
+    set_seed(args.seed)
+    answer, trace = reason(args.question, use_web=not args.no_web)
+    if args.show_trace:
+        print("推理轨迹：")
+        print(format_trace(trace))
+        print()
+    print(f"问: {args.question}")
+    print(f"答: {answer or '（没有找到可靠证据，试试换个问法）'}")
 
 
 def print_answer(query, parts):
@@ -134,11 +162,18 @@ def main():
     p_train.add_argument("--log-every", type=int, default=50)
     p_train.add_argument("--seed", type=int, default=42)
     p_train.add_argument("--no-lr-decay", action="store_true", help="关闭余弦学习率衰减")
+    p_train.add_argument("--preset", choices=["tiny", "small", "balanced", "medium", "large", "70b", "72b"],
+                         default=None, help="规模预设；指定后覆盖 dim/heads/layers 等默认值")
     p_train.add_argument("--dim", type=int, default=64)
     p_train.add_argument("--heads", type=int, default=4)
     p_train.add_argument("--layers", type=int, default=2)
     p_train.add_argument("--ff-hidden", type=int, default=128)
     p_train.add_argument("--max-seq", type=int, default=96)
+    p_train.add_argument("--dtype", choices=["float32", "float64"], default=None,
+                         help="参数精度；预设自带 dtype，手动指定可覆盖")
+    p_train.add_argument("--resume", default=None, help="从断点 .npz 恢复训练")
+    p_train.add_argument("--save-every", type=int, default=25,
+                         help="每 N 步保存一次断点（0=不保存；默认 25）")
     p_train.add_argument("--output", default=DEFAULT_CHAT_MODEL)
     p_train.set_defaults(func=command_train)
 
@@ -157,7 +192,29 @@ def main():
     p_window.add_argument("--no-context", action="store_true")
     p_window.set_defaults(func=lambda a: _launch_window(a))
 
+    p_reason = sub.add_parser("reason", help="思维链 + Web 检索推理")
+    p_reason.add_argument("question", help="要推理的问题")
+    p_reason.add_argument("--show-trace", action="store_true", help="显示推理轨迹")
+    p_reason.add_argument("--no-web", action="store_true", help="只用离线知识库")
+    p_reason.add_argument("--seed", type=int, default=42)
+    p_reason.set_defaults(func=command_reason)
+
     args = parser.parse_args()
+
+    # 预设只覆盖命令行未显式指定的结构参数，允许 --preset balanced --layers 6 这种微调
+    if getattr(args, "preset", None):
+        config = get_preset(args.preset)
+        explicit = set()
+        for token in sys.argv[1:]:
+            if token.startswith("--"):
+                explicit.add(token[2:].replace("-", "_"))
+        for field in ("dim", "heads", "layers", "ff_hidden", "max_seq", "dtype"):
+            if field not in explicit:
+                key = {"heads": "n_heads", "layers": "n_layers"}.get(field, field)
+                setattr(args, field, getattr(config, key))
+        print(f"使用预设 {args.preset}：{config.n_params:,} 参数，"
+              f"dtype={config.dtype}，训练内存约 {config.memory_gb(True):.2f} GB\n")
+
     args.func(args)
 
 

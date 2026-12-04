@@ -107,6 +107,10 @@ PRESETS = {
                        ff_hidden=128, max_seq=96, dtype="float64"),
     "small": ChatConfig(vocab_size=4096, dim=256, n_heads=8, n_layers=6,
                         ff_hidden=1024, max_seq=256, dtype="float32"),
+    # 本机 8GB 内存 + 4 核的实测甜点：约 2778 万参数，500 步约 58 分钟。
+    # 词表按实际语料（2462）估算；训练时 CharTokenizer 会自动决定真实词表。
+    "balanced": ChatConfig(vocab_size=2462, dim=512, n_heads=8, n_layers=8,
+                           ff_hidden=2048, max_seq=96, dtype="float32"),
     "medium": ChatConfig(vocab_size=16384, dim=768, n_heads=12, n_layers=12,
                          ff_hidden=3072, max_seq=512, dtype="float32"),
     "large": ChatConfig(vocab_size=32000, dim=4096, n_heads=32, n_layers=32,
