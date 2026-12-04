@@ -10,6 +10,7 @@ from sinai_nn.chat import (
 from sinai_nn.chat.data import (
     CORPUS, greeting_reply, is_latin_heavy, retrieve_chat_reply,
 )
+from sinai_nn.backend import device_name, is_gpu_available, set_device
 from sinai_nn.chat.config import get_preset, list_presets
 from sinai_nn.chat.reasoning import format_trace, is_reliable_hit, reason
 from sinai_nn.paths import project_path
@@ -148,11 +149,16 @@ def main():
     parser = argparse.ArgumentParser(description="纯 NumPy 手写字符级对话模型")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    def add_device_arg(p):
+        p.add_argument("--device", choices=["cpu", "gpu"], default="cpu",
+                       help="计算设备；gpu 需装 CuPy（默认 cpu）")
+
     def add_model_args(p):
         p.add_argument("--model", default=DEFAULT_CHAT_MODEL)
         p.add_argument("--temperature", type=float, default=0.8)
         p.add_argument("--seed", type=int, default=42)
         p.add_argument("--max-new", type=int, default=30)
+        add_device_arg(p)
 
     p_train = sub.add_parser("train", help="训练对话模型")
     p_train.add_argument("--steps", type=int, default=600)
@@ -175,6 +181,7 @@ def main():
     p_train.add_argument("--save-every", type=int, default=25,
                          help="每 N 步保存一次断点（0=不保存；默认 25）")
     p_train.add_argument("--output", default=DEFAULT_CHAT_MODEL)
+    add_device_arg(p_train)
     p_train.set_defaults(func=command_train)
 
     p_talk = sub.add_parser("talk", help="进入交互对话")
@@ -200,6 +207,18 @@ def main():
     p_reason.set_defaults(func=command_reason)
 
     args = parser.parse_args()
+
+    # 设备切换必须在构造模型之前：GPU 模式下参数初始化时直接落到显存。
+    if getattr(args, "device", "cpu") == "gpu":
+        try:
+            set_device("gpu")
+        except RuntimeError as exc:
+            print(f"错误：{exc}")
+            sys.exit(2)
+    if args.command != "reason":
+        print(f"计算设备：{device_name()}"
+              + ("（本机未装 CuPy，gpu 会自动报错）"
+                 if getattr(args, "device", "cpu") == "gpu" and not is_gpu_available() else ""))
 
     # 预设只覆盖命令行未显式指定的结构参数，允许 --preset balanced --layers 6 这种微调
     if getattr(args, "preset", None):

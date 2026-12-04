@@ -18,9 +18,22 @@ SinAI 是一个**纯 NumPy 手写的神经网络项目**。我们不依赖任何
 
 ### 🔥 进阶挑战 (Advanced Challenges)
 如果你已经掌握了 NumPy 矩阵运算，欢迎来挑战这些“硬核”特性：
-- **训练稳定性优化**：实现 **余弦退火学习率 (Cosine Decay)** 和 **梯度裁剪 (Gradient Clipping)**，解决训练末期的 Loss 震荡问题。
+- **训练稳定性优化**：实现 **余弦退火学习率 (Cosine Decay)** 和 **梯度裁剪 (Gradient Clipping)**，解决训练末期的 Loss 震荡问题。（余弦衰减已落地，梯度裁剪还缺，欢迎 PR！）
 - **性能与精度**：实现 **FP16 混合精度训练**，让模型在有限内存下跑得更快。
 - **检索增强 (RAG)**：将当前的 Jaccard 相似度检索升级为 **FAISS 向量检索**，提升知识库问答的准确率。
+- **GPU 后端优化**：`sinai_nn/backend.py` 已提供**可选 CuPy 后端**（默认纯 NumPy，装了 CuPy 加 `--device gpu` 即用）。欢迎优化算子、补多卡并行、验证更大模型的显存表现——详见下方「算力与实验」一节。
+
+### ⚡ GPU 加速与 CUDA / CuPy (Optional GPU Backend)
+SinAI 默认且始终坚持**纯 NumPy**。但为了能在有显卡的机器上跑大规模训练，我们提供了一个**可选、显式开启**的 CuPy 后端——它不import任何深度学习框架，只是把数组运算从 `numpy` 换成与之一一对应的 `cupy`，反向传播代码一行不改。
+
+- **怎么用**：
+  ```bash
+  pip install cupy-cuda12x   # 按你的 CUDA 版本选包，见 CuPy 官方安装表
+  python chat.py train --preset balanced --device gpu
+  ```
+- **设计边界**：默认 `cpu`；即使装了 CuPy 也不会自动切 GPU，必须显式 `--device gpu`。没装 CuPy 时用 GPU 会给出清晰报错而不是崩溃。参数初始化仍在 CPU 完成再上传，保证跨设备可复现；保存断点/权重时自动拿回 CPU，`.npz` 格式与 CPU 完全兼容。
+- **为什么欢迎你贡献**：作者只有 8GB 内存、无显卡，**GPU 路径无法在本机实测**，只靠模拟测试覆盖了转换点。有卡的大佬请来实测、抓 bug、报显存占用、跑 medium/large——这是当前最有价值的贡献之一！
+- **贡献方向**：多卡并行、算子融合、CUDA 核函数、FP16 混合精度与 CuPy 配合、`np.memmap` 分片与 GPU 的衔接。核心前向/反向的改动请附数值梯度校验。
 
 ### 🌍 词表与语料扩展 (CE Community Edition)
 **CE 社区版（`ce-community` 分支，版本 0.2.0-ce）的核心设计是：核心代码保持稳定，词表与覆盖范围的扩展交给社区。** 该版本不内置固定词表，字符表完全由社区通过 `community/vocab.json` 维护。
@@ -52,6 +65,8 @@ SinAI 是一个**纯 NumPy 手写的神经网络项目**。我们不依赖任何
 ### 💻 算力与实验 (Compute & Experiments)
 SinAI 的 `config.py` 已经精确计算了从 103K 到 72B 的参数量，并设计了 `np.memmap` 磁盘分片方案。
 - 如果你拥有多卡或大内存服务器，欢迎帮我们在 `medium` (110M) 甚至 `large` (5.3B) 规模下进行训练实验，并分享你的 Loss 曲线和调参经验！
+- 有显卡的话，用可选 CuPy 后端（`--device gpu`）跑会快得多。训练默认每 25 步自动存断点，按 `Ctrl+C` 会安全存盘退出，下次加 `--resume checkpoints/chat.resume.npz` 接着跑。**跑完请把 Loss 曲线、困惑度、硬件配置和耗时发到 Issue 里**——这些实验数据对社区极其宝贵。
+- 参考实测（作者的无卡机器，CPU）：`balanced` (2778万) 约 7 秒/步；`medium` (1.1亿) 约 15.8 秒/步。我们非常想知道 GPU 上能快多少！
 
 ## 🛠️ 如何开始？
 
@@ -64,7 +79,10 @@ SinAI 的 `config.py` 已经精确计算了从 103K 到 72B 的参数量，并�
    我们只需要最纯粹的依赖：
    ```bash
    pip install numpy
+   # 可选：有 NVIDIA 显卡且想用 GPU 加速时再装 CuPy
+   pip install cupy-cuda12x
    ```
+   *不装 CuPy 完全不影响开发——默认路径仍是纯 NumPy。*
 3. **运行测试（极其重要！）**：
    作为纯手写的神经网络，**梯度校验是我们的生命线**。在提交任何修改前，请务必确保所有测试通过：
    ```bash
@@ -74,7 +92,7 @@ SinAI 的 `config.py` 已经精确计算了从 103K 到 72B 的参数量，并�
 
 ## 📝 提交 Pull Request (PR) 的规范
 
-1. **保持纯粹**：请**不要**引入 PyTorch、TensorFlow 或 JAX。SinAI 的灵魂在于纯 NumPy。
+1. **保持纯粹**：请**不要**引入 PyTorch、TensorFlow 或 JAX。SinAI 的灵魂在于纯 NumPy。唯一的例外是**可选的 CuPy 后端**——它只做数组运算的一一替换，不引入 autograd，且默认关闭、不装也能跑；任何让 CuPy 变成必需依赖的改动都会被拒绝。
 2. **代码风格**：保持代码简洁、易读。对于复杂的数学公式，建议在注释中写出推导过程或参考论文。
 3. **描述清晰**：在 PR 中说明你做了什么、为什么这么做，以及它如何影响了模型的性能或代码的可读性。
 4. **更新文档**：如果你添加了新的命令行参数或功能，请记得同步更新 `README.md`。
@@ -85,6 +103,10 @@ SinAI 的 `config.py` 已经精确计算了从 103K 到 72B 的参数量，并�
 - **A: 绝对可以！** 我们的 `tiny` (103K) 和 `small` (6.9M) 模型就是为普通设备设计的。你完全可以在本地跑通训练、调试代码，然后再提交 PR。and作者也是只有8GB内存哦！
 - **Q: 我想加一个 PyTorch 的对比实验分支可以吗？**
 - **A: 建议不要混入主分支。SinAI 主分支坚持纯 NumPy。如果你想做对比，可以 Fork 出去在自己的仓库里进行，我们非常乐意在 README 里放上你的对比实验链接！**
+- **Q: 没显卡 / 装不上 CuPy，能用 GPU 吗？**
+- **A: 不能，但完全不影响参与。默认 CPU 路径是纯 NumPy，功能完整、测试全过。GPU 只是可选加速，装不上就老老实实用 CPU——作者的机器也没显卡，大家是一样的。**
+- **Q: 装了 CuPy，怎么知道 GPU 真的用上了？**
+- **A: 启动时会打印 `计算设备：GPU (...)`；用 `python -c "from sinai_nn.backend import is_gpu_available, device_name; print(is_gpu_available(), device_name())"` 也能查。没装却强行 `--device gpu` 会得到清晰报错，不会崩。**
 
 ## 🤝 行为准则
 

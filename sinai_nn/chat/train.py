@@ -17,12 +17,14 @@ import numpy as np
 # 改用绝对导入，import 方式与作为模块导入时保持一致。
 if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+    from sinai_nn.backend import asarray, to_numpy
     from sinai_nn.losses import CrossEntropyLoss
     from sinai_nn.optim import Adam
     from sinai_nn.paths import resolve_existing
     from sinai_nn.chat.data import BOS, EOS, CharTokenizer, CORPUS, build_corpus_ids
     from sinai_nn.chat.model import CharTransformer
 else:
+    from ..backend import asarray, to_numpy
     from ..losses import CrossEntropyLoss
     from ..optim import Adam
     from ..paths import resolve_existing
@@ -64,9 +66,10 @@ def save_checkpoint(path, model, optimizer, step, rng, smooth, best_smooth, hist
                "best_smooth": np.array(best_smooth),
                "history": np.asarray(history, dtype=np.float64)}
     for i, (_, param, _) in enumerate(model.parameters()):
-        payload[f"p{i}"] = param
-        payload[f"m{i}"] = optimizer.m[i]
-        payload[f"v{i}"] = optimizer.v[i]
+        # GPU 参数必须先拿回 CPU 才能进 np.savez
+        payload[f"p{i}"] = to_numpy(param)
+        payload[f"m{i}"] = to_numpy(optimizer.m[i])
+        payload[f"v{i}"] = to_numpy(optimizer.v[i])
     np.savez(path, **payload)
     return path
 
@@ -123,9 +126,10 @@ def train_chat_model(model, tokenizer, steps=400, batch_size=16, seq_len=48,
             history = [float(x) for x in data["history"]]
             params = list(model.parameters())
             for i, (_, param, _) in enumerate(params):
-                param[...] = data[f"p{i}"]
-                optimizer.m[i] = data[f"m{i}"].copy()
-                optimizer.v[i] = data[f"v{i}"].copy()
+                # npz 里是 CPU 数组，恢复到当前设备（GPU 模式下需上传）
+                param[...] = asarray(data[f"p{i}"])
+                optimizer.m[i] = asarray(data[f"m{i}"])
+                optimizer.v[i] = asarray(data[f"v{i}"])
             optimizer.t = start_step - 1
         if verbose:
             print(f"从断点恢复：已完成 {start_step - 1} 步，继续训练到 {steps} 步")
@@ -191,7 +195,9 @@ def generate(model, tokenizer, prompt, max_new=40, temperature=0.8, seed=None):
     for _ in range(int(max_new)):
         context = np.array([ids[-model.max_seq:]], dtype=np.int64)
         probs = model.next_token_probs(context, temperature=temperature)
-        next_id = int(rng.choice(len(probs), p=probs))
+        # numpy 的 Generator.choice 不接受 GPU 数组做概率，拿回 CPU
+        probs_cpu = to_numpy(probs)
+        next_id = int(rng.choice(probs_cpu.shape[0], p=probs_cpu))
         if next_id == EOS:
             break
         ids.append(next_id)
@@ -246,7 +252,7 @@ def save_chat_model(model, tokenizer, path):
     config = np.array([model.vocab_size, model.dim, model.n_heads,
                        model.n_layers, model.ff_hidden, model.max_seq], dtype=np.int64)
     chars = np.array(tokenizer.id2char[3:], dtype=np.str_)
-    arrays = {f"p{i}": param for i, (_, param, _) in enumerate(model.parameters())}
+    arrays = {f"p{i}": to_numpy(param) for i, (_, param, _) in enumerate(model.parameters())}
     np.savez(path, config=config, chars=chars, **arrays)
     return path
 
@@ -262,7 +268,7 @@ def load_chat_model(path):
         model = CharTransformer(vocab_size, dim=dim, n_heads=n_heads,
                                 n_layers=n_layers, ff_hidden=ff_hidden, max_seq=max_seq)
         for i, (_, param, _) in enumerate(model.parameters()):
-            param[...] = data[f"p{i}"]
+            param[...] = asarray(data[f"p{i}"])
     model.zero_grad()
     return model, tokenizer
 

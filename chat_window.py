@@ -11,6 +11,7 @@ try:
 except ImportError:
     pass  # Windows 用内置控制台编辑
 
+from sinai_nn.backend import set_device
 from sinai_nn.chat import (
     CharTokenizer, KnowledgeRetriever, acceptable_generation, load_chat_model,
 )
@@ -287,8 +288,16 @@ def main():
     parser.add_argument("--no-context", action="store_true", help="关闭多轮上下文")
     parser.add_argument("--auto-reason", action="store_true",
                         help="知识库和语料都没接住时自动尝试联网推理")
+    parser.add_argument("--device", choices=["cpu", "gpu"], default="cpu",
+                        help="计算设备；gpu 需装 CuPy（默认 cpu）")
     args = parser.parse_args()
     args.context = not args.no_context
+    if args.device == "gpu":
+        try:
+            set_device("gpu")
+        except RuntimeError as exc:
+            print(f"错误：{exc}")
+            sys.exit(2)
     set_seed(args.seed)
     ChatWindow(args).run()
 

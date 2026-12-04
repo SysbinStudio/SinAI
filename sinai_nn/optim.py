@@ -2,6 +2,8 @@
 
 import numpy as np
 
+from .backend import xp
+
 
 class Optimizer:
     def __init__(self, params):
@@ -19,7 +21,7 @@ class SGD(Optimizer):
         super().__init__(params)
         self.lr = float(lr)
         self.momentum = float(momentum)
-        self.velocity = [np.zeros_like(p) for _, p, _ in params]
+        self.velocity = [xp.zeros_like(p) for _, p, _ in params]
 
     def step(self):
         for i, (_, param, grad) in enumerate(self.params):
@@ -37,8 +39,8 @@ class Adam(Optimizer):
         self.beta2 = float(beta2)
         self.eps = float(eps)
         self.t = 0
-        self.m = [np.zeros_like(p) for _, p, _ in params]
-        self.v = [np.zeros_like(p) for _, p, _ in params]
+        self.m = [xp.zeros_like(p) for _, p, _ in params]
+        self.v = [xp.zeros_like(p) for _, p, _ in params]
 
     def step(self):
         self.t += 1
@@ -49,4 +51,4 @@ class Adam(Optimizer):
             self.v[i] = self.beta2 * self.v[i] + (1.0 - self.beta2) * (grad ** 2)
             m_hat = self.m[i] / bc1
             v_hat = self.v[i] / bc2
-            param -= self.lr * m_hat / (np.sqrt(v_hat) + self.eps)
+            param -= self.lr * m_hat / (xp.sqrt(v_hat) + self.eps)

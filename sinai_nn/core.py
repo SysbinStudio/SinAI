@@ -5,24 +5,26 @@
 
 import numpy as np
 
+from .backend import xp, asarray
+
 
 def sigmoid(z):
     """数值稳定的 sigmoid。"""
-    z = np.asarray(z, dtype=np.float64)
-    out = np.empty_like(z)
+    z = asarray(z, dtype=np.float64)
+    out = xp.empty_like(z)
     pos = z >= 0
-    out[pos] = 1.0 / (1.0 + np.exp(-z[pos]))
-    exp_z = np.exp(z[~pos])
+    out[pos] = 1.0 / (1.0 + xp.exp(-z[pos]))
+    exp_z = xp.exp(z[~pos])
     out[~pos] = exp_z / (1.0 + exp_z)
     return out
 
 
 def softmax(z):
     """按行做数值稳定的 softmax。"""
-    z = np.asarray(z, dtype=np.float64)
-    shifted = z - np.max(z, axis=1, keepdims=True)
-    exp_z = np.exp(shifted)
-    return exp_z / np.sum(exp_z, axis=1, keepdims=True)
+    z = asarray(z, dtype=np.float64)
+    shifted = z - xp.max(z, axis=1, keepdims=True)
+    exp_z = xp.exp(shifted)
+    return exp_z / xp.sum(exp_z, axis=1, keepdims=True)
 
 
 class Module:
@@ -70,23 +72,25 @@ class Linear(Layer):
     def __init__(self, in_features, out_features):
         super().__init__()
         scale = np.sqrt(2.0 / max(int(in_features), 1))
-        self.params["W"] = np.random.randn(int(in_features), int(out_features)) * scale
-        self.params["b"] = np.zeros(int(out_features), dtype=np.float64)
-        self.grads = {name: np.zeros_like(value) for name, value in self.params.items()}
+        # 参数在 CPU 初始化，再 by asarray 上传到当前设备（GPU 模式）；
+        # 标量 sqrt 与随机源保留 numpy，保证跨设备初始化一致、可复现。
+        self.params["W"] = asarray(np.random.randn(int(in_features), int(out_features)) * scale)
+        self.params["b"] = asarray(np.zeros(int(out_features), dtype=np.float64))
+        self.grads = {name: xp.zeros_like(value) for name, value in self.params.items()}
         self.in_features = int(in_features)
         self.out_features = int(out_features)
 
     def forward(self, x):
-        self._x = np.asarray(x, dtype=np.float64)
+        self._x = asarray(x, dtype=np.float64)
         return self._x @ self.params["W"] + self.params["b"]
 
     def backward(self, dout):
-        dout = np.asarray(dout, dtype=np.float64)
+        dout = asarray(dout, dtype=np.float64)
         # 兼容任意前导维度：(batch, in) 或 (batch, seq, in)
         x_flat = self._x.reshape(-1, self.in_features)
         dout_flat = dout.reshape(-1, self.out_features)
         self.grads["W"] += x_flat.T @ dout_flat
-        self.grads["b"] += np.sum(dout_flat, axis=0)
+        self.grads["b"] += xp.sum(dout_flat, axis=0)
         return (dout_flat @ self.params["W"].T).reshape(
             *self._x.shape[:-1], self.in_features)
 
@@ -95,34 +99,34 @@ class ReLU(Layer):
     """修正线性单元 max(0, x)。"""
 
     def forward(self, x):
-        x = np.asarray(x, dtype=np.float64)
+        x = asarray(x, dtype=np.float64)
         self._mask = x > 0
         return x * self._mask
 
     def backward(self, dout):
-        return np.asarray(dout, dtype=np.float64) * self._mask
+        return asarray(dout, dtype=np.float64) * self._mask
 
 
 class Tanh(Layer):
     """双曲正切激活。"""
 
     def forward(self, x):
-        self._y = np.tanh(np.asarray(x, dtype=np.float64))
+        self._y = xp.tanh(asarray(x, dtype=np.float64))
         return self._y
 
     def backward(self, dout):
-        return np.asarray(dout, dtype=np.float64) * (1.0 - self._y ** 2)
+        return asarray(dout, dtype=np.float64) * (1.0 - self._y ** 2)
 
 
 class Sigmoid(Layer):
     """Sigmoid 激活（一般直接用 BCEWithLogitsLoss 更稳定）。"""
 
     def forward(self, x):
-        self._y = sigmoid(np.asarray(x, dtype=np.float64))
+        self._y = sigmoid(asarray(x, dtype=np.float64))
         return self._y
 
     def backward(self, dout):
-        return np.asarray(dout, dtype=np.float64) * self._y * (1.0 - self._y)
+        return asarray(dout, dtype=np.float64) * self._y * (1.0 - self._y)
 
 
 class Sequential(Module):

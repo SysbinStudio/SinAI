@@ -2,7 +2,7 @@
 
 **社区维护词表的版本。** 核心代码与主线一致，但不内置固定词表：`community/vocab.json` 是否存在、里面有哪些字符，由社区决定。切到主线（`main`，`0.1.0`）可查看带 CrossWOZ 语料和训练权重的标准版。
 
-两个纯 NumPy 手写模型：
+两个手写模型（默认纯 NumPy，可选 CuPy GPU 加速）：
 
 1. 多任务网络：共享主干 + 回归/二分类/三分类任务头；
 2. 对话模型：字符级 Transformer + 大因果注意力 + 检索增强问答。
@@ -69,6 +69,21 @@ python chat.py train --preset balanced --layers 6  # 用预设的其他值，但
 | large / 70b / 72b | 53 亿+ | 79 GB+ | — | 本机跑不动 |
 
 `balanced` 是当前 39 万参数的 71 倍。再往上不是装不进内存，而是**算力不够**：注意力是 O(n²·d)，层数叠上去代价非线性（8 层→10 层，速度从 7s 涨到 14.8s）。
+
+## 可选 GPU 加速（CuPy）
+
+默认始终是**纯 NumPy**。项目额外提供了一个**可选、显式开启**的 CuPy 后端：它只把数组运算从 `numpy` 换成一一对应的 `cupy`，反向传播代码一行不改，不引入任何深度学习框架。
+
+```bash
+pip install cupy-cuda12x          # 按你的 CUDA 版本选包，见 CuPy 官方安装表
+python chat.py train --preset balanced --device gpu
+python chat_window.py --device gpu
+```
+
+- **默认 CPU**：不装 CuPy、或不加 `--device gpu` 时，行为与纯 NumPy 完全一致。装了 CuPy 也不会自动切 GPU。
+- **没装却强行开 GPU**：给出清晰报错并退出，不会崩。用 `python -c "from sinai_nn.backend import is_gpu_available, device_name; print(is_gpu_available(), device_name())"` 可查询。
+- **权重兼容**：参数在 CPU 初始化后上传，保存断点/权重时自动拿回 CPU，`.npz` 与 CPU 完全通用，可跨设备续训。
+- **诚实说明**：作者机器无显卡，**GPU 路径尚未在真卡上实测**，仅用模拟测试覆盖了转换点。有卡的贡献者请帮忙实测、抓 bug、分享加速比——这是当前最欢迎的贡献之一，见 `CONTRIBUTING.md`。
 
 长训练支持断点续训——默认每 25 步存一次，中断后接着跑：
 
