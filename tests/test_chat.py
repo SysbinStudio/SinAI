@@ -11,7 +11,9 @@ from sinai_nn.chat import (
     LayerNorm, MultiHeadAttention, TransformerBlock,
     generate, load_chat_model, save_chat_model, train_chat_model,
 )
-from sinai_nn.chat.data import CORPUS, greeting_reply, is_latin_heavy
+from sinai_nn.chat.data import (
+    CORPUS, greeting_reply, is_latin_heavy, retrieve_chat_reply,
+)
 from sinai_nn.chat.layers import Embedding
 from sinai_nn.chat.train import acceptable_generation
 from sinai_nn.losses import MSELoss
@@ -106,6 +108,16 @@ class TestChatEndToEnd(unittest.TestCase):
         hits = retriever.retrieve("这个模型怎么训练")
         self.assertTrue(hits)
         self.assertIn("python", hits[0][2])
+
+    def test_retriever_rejects_generic_question_frame(self):
+        retriever = KnowledgeRetriever()
+        # 「是什么 / 怎么样」只是问法，不能让无关主题蹭到 CrossWOZ 条目
+        for query in ("python是什么？", "苹果是什么？", "天气怎么样？"):
+            self.assertFalse(retriever.retrieve(query), query)
+            self.assertIsNone(retrieve_chat_reply(query), query)
+        hits = retriever.retrieve("车型是什么？")
+        self.assertTrue(hits)
+        self.assertIn("车型", hits[0][2])
 
     def test_train_generate_save_load(self):
         set_seed(4)

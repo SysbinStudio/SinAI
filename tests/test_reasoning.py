@@ -7,9 +7,10 @@ import os
 import tempfile
 import unittest
 
+from sinai_nn.chat.data import is_chitchat
 from sinai_nn.chat.reasoning import (
-    build_search_queries, classify_question, extract_answer, format_trace,
-    reason, score_evidence,
+    build_context_query, build_search_queries, classify_question,
+    extract_answer, format_trace, reason, score_evidence,
 )
 from sinai_nn.chat.web import _parse_bing, web_search
 
@@ -101,6 +102,52 @@ class TestReasoningFlow(unittest.TestCase):
 
     def test_empty_query(self):
         self.assertEqual(reason("", web_searcher=fake_searcher), ("", []))
+
+
+class TestChitChatGuard(unittest.TestCase):
+    def test_is_chitchat(self):
+        self.assertTrue(is_chitchat("我喜欢你"))
+        self.assertTrue(is_chitchat("晚安"))
+        self.assertFalse(is_chitchat("Python 是什么"))
+        self.assertFalse(is_chitchat("今天天气怎么样"))
+
+    def test_reason_skips_chitchat(self):
+        def forbidden(*args, **kwargs):
+            self.fail("闲聊句不应触发检索")
+
+        answer, trace = reason("我喜欢你", web_searcher=forbidden)
+        self.assertEqual(answer, "")
+        self.assertTrue(any("闲聊" in detail for _, detail in trace))
+        self.assertFalse(any(step == "检索" for step, _ in trace))
+
+    def test_reason_rejects_same_title_echo(self):
+        hits = [{
+            "title": "星际穿越_百度百科",
+            "url": "https://example.com/interstellar",
+            "snippet": "《星际穿越》是一部由克里斯托弗·诺兰执导的科幻电影。",
+        }]
+        answer, trace = reason("星际穿越", web_searcher=lambda *a, **k: hits)
+        self.assertEqual(answer, "")
+        self.assertTrue(any("同名标题" in detail for _, detail in trace))
+
+
+class TestContextAwareReasoning(unittest.TestCase):
+    def test_build_context_query(self):
+        merged = build_context_query("它多少钱", "问:故宫门票\n答:旺季60元")
+        self.assertIn("故宫门票", merged)
+        self.assertIn("它多少钱", merged)
+        self.assertEqual(build_context_query("Python 是什么", ""), "Python 是什么")
+
+    def test_reason_searches_with_context(self):
+        seen = []
+
+        def searcher(query, limit=5):
+            seen.append(query)
+            return []
+
+        reason("它多少钱", web_searcher=searcher,
+               context="问:故宫门票\n答:旺季60元")
+        self.assertTrue(any("故宫门票" in query for query in seen))
 
 
 class TestWebParsing(unittest.TestCase):
