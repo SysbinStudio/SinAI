@@ -1,5 +1,6 @@
 """对话模块的数值梯度校验与冒烟测试。"""
 
+import json
 import os
 import tempfile
 import unittest
@@ -19,6 +20,7 @@ from sinai_nn.chat.train import acceptable_generation
 from sinai_nn.losses import MSELoss
 from sinai_nn.utils import set_seed
 from chat import build_answer
+from chat_window import Conversation
 
 
 def finite_diff(param, loss_fn, index, eps=1e-6):
@@ -166,6 +168,35 @@ class TestOutOfDistributionInput(unittest.TestCase):
 
         parts = build_answer("hello", None, None, EmptyRetriever())
         self.assertEqual(parts, [("语料", "你好呀有什么可以帮你的吗")])
+
+
+class TestConversationMemory(unittest.TestCase):
+    def test_compact_keeps_recent_and_summarizes_old(self):
+        convo = Conversation(max_turns=3, keep_recent=2)
+        for i in range(8):
+            convo.add("user", f"问题{i}是一段比较长的文字")
+            convo.add("assistant", f"回答{i}也是一段比较长的文字")
+        self.assertTrue(convo.summary)
+        self.assertLessEqual(len(convo.turns), 4)
+        self.assertIn("问题5", convo.summary)
+
+    def test_context_respects_budget_and_keeps_digest(self):
+        convo = Conversation(max_turns=3, keep_recent=2)
+        convo.summary = "故宫门票旺季60元"
+        convo.add("user", "你好")
+        convo.add("assistant", "你好呀")
+        text = convo.context(max_chars=30)
+        self.assertIn("摘要:", text)
+        self.assertLessEqual(len(text), 30)
+
+    def test_history_roundtrip(self):
+        convo = Conversation(max_turns=5)
+        convo.summary = "旧话题摘要"
+        convo.add("user", "今天天气怎么样")
+        convo.add("assistant", "我主要回答项目问题")
+        restored = Conversation.from_dict(json.loads(json.dumps(convo.to_dict())), max_turns=5)
+        self.assertEqual(restored.summary, convo.summary)
+        self.assertEqual(restored.turns, convo.turns)
 
 
 if __name__ == "__main__":

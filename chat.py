@@ -201,8 +201,10 @@ def main():
 
     p_window = sub.add_parser("window", help="打开带多轮上下文的命令行对话窗口")
     add_model_args(p_window)
-    p_window.add_argument("--context-turns", type=int, default=8)
+    p_window.add_argument("--context-turns", type=int, default=20)
     p_window.add_argument("--no-context", action="store_true")
+    p_window.add_argument("--no-history", action="store_true",
+                          help="不读写 data/chat_history.json")
     p_window.set_defaults(func=lambda a: _launch_window(a))
 
     p_reason = sub.add_parser("reason", help="思维链 + Web 检索推理")

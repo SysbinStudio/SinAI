@@ -4,6 +4,9 @@
 """
 
 import argparse
+import json
+import os
+import traceback
 from datetime import datetime
 
 try:
@@ -45,12 +48,30 @@ def rule(char="─"):
     return char * WIDTH
 
 
+def log_error(where, exc):
+    """错误写进 data/chat.log，避免窗口一关就找不到现场。"""
+    path = project_path("data", "chat.log")
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(f"[{stamp}] {where}: {type(exc).__name__}: {exc}\n")
+            handle.write(traceback.format_exc())
+            handle.write("\n")
+    except OSError:
+        pass  # 日志写不进去也不能把对话弄崩
+
+
 def print_help():
     print(rule())
     print(color("命令", "bold"))
     for cmd, desc in [
         ("/help",     "显示帮助"),
-        ("/history",  "显示对话历史"),
+        ("/history",  "显示对话历史（含压缩摘要）"),
+        ("/compact",  "把较早对话压成摘要，腾出上下文"),
+        ("/context",  "查看当前实际送进模型的上下文"),
+        ("/save",     "把对话历史写到磁盘"),
+        ("/load",     "从磁盘恢复对话历史"),
         ("/clear",    "清空对话历史"),
         ("/config",   "显示当前模型配置"),
         ("/reason 问题", "思维链 + Web 检索推理（显示轨迹）"),
@@ -66,30 +87,72 @@ def print_help():
 
 
 class Conversation:
-    """维护多轮上下文，供生成时拼接。"""
+    """维护多轮上下文；旧对话压成摘要，而不是直接丢掉。
 
-    def __init__(self, max_turns=8):
+    字符级模型的 max_seq 通常只有 96，喂太多原文反而会把当前问题挤出去。
+    所以这里保留完整历史（可存盘），只把「摘要 + 最近几轮」送进 prompt。
+    """
+
+    def __init__(self, max_turns=20, keep_recent=4, summary_chars=160):
         self.turns = []
         self.max_turns = int(max_turns)
+        self.keep_recent = int(keep_recent)
+        self.summary_chars = int(summary_chars)
+        self.summary = ""
 
     def add(self, role, text):
         self.turns.append((role, text, datetime.now().strftime("%H:%M:%S")))
         if len(self.turns) > self.max_turns * 2:
-            self.turns = self.turns[-self.max_turns * 2:]
+            self.compact()
 
-    def context(self, max_chars=120):
-        """把最近几轮拼成 prompt 前缀，让模型看到上下文。"""
-        recent = self.turns[-4:]
-        parts = []
-        for role, text, _ in recent:
+    def compact(self):
+        """把较早的对话压成一行摘要，返回是否真的压缩了。"""
+        cutoff = len(self.turns) - self.keep_recent * 2
+        if cutoff <= 0:
+            return False
+        old = self.turns[:cutoff]
+        self.turns = self.turns[cutoff:]
+        pieces = []
+        for role, text, _ in old:
             prefix = "问" if role == "user" else "答"
-            parts.append(f"{prefix}:{text}")
-        context = "\n".join(parts)
-        return context[-max_chars:]
+            pieces.append(f"{prefix}:{text[:18]}")
+        combined = (self.summary + " " + " ".join(pieces)).strip()
+        if len(combined) > self.summary_chars:
+            combined = combined[-self.summary_chars:]
+        self.summary = combined
+        return True
+
+    def context(self, max_chars=90):
+        """拼出送给模型的上下文：摘要优先，再由新到旧塞最近几轮。"""
+        budget = max(20, int(max_chars))
+        parts = []
+        if self.summary:
+            digest = f"摘要:{self.summary}"
+            if len(digest) > budget // 2:
+                digest = digest[:budget // 2]
+            parts.append(digest)
+            budget -= len(digest)
+        lines = []
+        for role, text, _ in reversed(self.turns[-self.keep_recent:]):
+            prefix = "问" if role == "user" else "答"
+            line = f"{prefix}:{text}"
+            if len(line) > budget:
+                line = line[-budget:] if budget else ""
+            if not line:
+                break
+            lines.append(line)
+            budget -= len(line)
+            if budget <= 0:
+                break
+        lines.reverse()
+        return "\n".join(parts + lines)
 
     def show(self):
+        if self.summary:
+            print(color(f"[摘要] {self.summary}", "dim"))
         if not self.turns:
-            print(color("（还没有对话）", "dim"))
+            if not self.summary:
+                print(color("（还没有对话）", "dim"))
             return
         for role, text, stamp in self.turns:
             who = color("你", "cyan") if role == "user" else color("小AI", "green")
@@ -97,6 +160,18 @@ class Conversation:
 
     def clear(self):
         self.turns = []
+        self.summary = ""
+
+    def to_dict(self):
+        return {"summary": self.summary, "turns": self.turns}
+
+    @classmethod
+    def from_dict(cls, data, max_turns=20):
+        obj = cls(max_turns=max_turns)
+        obj.summary = str((data or {}).get("summary", ""))
+        obj.turns = [tuple(item) for item in (data or {}).get("turns", [])
+                     if isinstance(item, (list, tuple)) and len(item) == 3]
+        return obj
 
 
 class ChatWindow:
@@ -106,7 +181,30 @@ class ChatWindow:
         self.seed = args.seed
         self.turn = 0
         self.auto_reason = getattr(args, "auto_reason", False)
+        self.history_path = project_path("data", "chat_history.json")
+        if not getattr(args, "no_history", False):
+            self.load_history()
         self.load_model()
+
+    def load_history(self):
+        if not os.path.exists(self.history_path):
+            return
+        try:
+            with open(self.history_path, encoding="utf-8") as handle:
+                self.conversation = Conversation.from_dict(
+                    json.load(handle), max_turns=self.args.context_turns)
+        except (OSError, ValueError, TypeError) as exc:
+            log_error("load_history", exc)
+
+    def save_history(self):
+        if getattr(self.args, "no_history", False):
+            return
+        try:
+            os.makedirs(os.path.dirname(self.history_path), exist_ok=True)
+            with open(self.history_path, "w", encoding="utf-8") as handle:
+                json.dump(self.conversation.to_dict(), handle, ensure_ascii=False, indent=2)
+        except OSError as exc:
+            log_error("save_history", exc)
 
     def load_model(self):
         self.model, self.tokenizer = load_chat_model(self.args.model)
@@ -145,8 +243,9 @@ class ChatWindow:
                 self.last_trace = trace
                 return [("推理", answer)]
 
-        # 带上最近上下文作为 prompt
-        context = self.conversation.context() if self.args.context else ""
+        # 字符级模型的 max_seq 就是字符数上限，给当前问题留 8 字余量
+        budget = max(40, getattr(self.model, "max_seq", 96) - 8)
+        context = self.conversation.context(max_chars=budget) if self.args.context else ""
         prompt = f"{context}\n{query}" if context else query
 
         generated = ""
@@ -195,7 +294,12 @@ class ChatWindow:
                 continue
 
             self.turn += 1
-            parts = self.reply(query)
+            try:
+                parts = self.reply(query)
+            except Exception as exc:
+                log_error("reply", exc)
+                print(color("（刚才出错了，详情已写入 data/chat.log）", "red"))
+                continue
             self.conversation.add("user", query)
 
             if not parts:
@@ -207,6 +311,7 @@ class ChatWindow:
                     print(f"{color('小AI', 'green')} {tag}: {text}")
                     self.conversation.add("assistant", text)
             print()
+        self.save_history()
 
     def handle_command(self, query):
         cmd, _, arg = query.partition(" ")
@@ -219,7 +324,27 @@ class ChatWindow:
             print(rule())
         elif cmd == "/clear":
             self.conversation.clear()
+            self.save_history()
             print(color("对话历史已清空", "dim"))
+        elif cmd == "/compact":
+            if self.conversation.compact():
+                self.save_history()
+                print(color(f"已压缩，摘要：{self.conversation.summary}", "dim"))
+            else:
+                print(color("对话太短，没什么可压缩的", "dim"))
+        elif cmd == "/context":
+            text = self.conversation.context(max_chars=160)
+            print(rule())
+            print(color(f"摘要 {len(self.conversation.summary)} 字 / 历史 "
+                        f"{len(self.conversation.turns)} 条", "dim"))
+            print(text or color("（空）", "dim"))
+            print(rule())
+        elif cmd == "/save":
+            self.save_history()
+            print(color(f"对话已保存到 {self.history_path}", "dim"))
+        elif cmd == "/load":
+            self.load_history()
+            print(color(f"已从 {self.history_path} 恢复", "dim"))
         elif cmd == "/config":
             print(rule())
             print(f"模型文件: {self.args.model}")
@@ -308,8 +433,11 @@ def main():
     parser.add_argument("--temperature", type=float, default=0.8)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--max-new", type=int, default=30)
-    parser.add_argument("--context-turns", type=int, default=8)
+    parser.add_argument("--context-turns", type=int, default=20,
+                        help="保留多少轮完整历史，超出的自动压成摘要（默认 20）")
     parser.add_argument("--no-context", action="store_true", help="关闭多轮上下文")
+    parser.add_argument("--no-history", action="store_true",
+                        help="不读写 data/chat_history.json，本次对话不留痕")
     parser.add_argument("--auto-reason", action="store_true",
                         help="知识库和语料都没接住时自动尝试联网推理")
     parser.add_argument("--device", choices=["cpu", "gpu"], default="cpu",

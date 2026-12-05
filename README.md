@@ -36,10 +36,13 @@ python run.py train && python run.py eval
 python prepare_crosswoz.py
 python chat.py train --steps 1200
 python chat_window.py
+# Windows 也可双击 start_chat.bat（脚本里的 Python 路径按本机改一下）
 
 # 测试
 python -m unittest discover -s tests -v
 ```
+
+更多文档：[模型卡](MODEL_CARD.md)（能力边界与局限）、[更新记录](CHANGELOG.md)。
 
 ## 模型规模与断点续训
 
@@ -128,10 +131,18 @@ python chat.py reason "用了什么框架" --no-web
 
 输入 `1+1`、`(2+3)*4`、`sqrt(9)+1` 这类算式会直接算出结果，标注 `[计算]`，不查知识库、不走 Web，也不交给小模型。支持 `+ - * / // % **`、括号、小数、`pi/e` 和 `sqrt/abs/round/min/max` 等常见函数；「算一下 3+5 等于多少」和全角符号也能识别。用 AST 白名单解析，不执行任意代码；除数为 0、指数或结果过大会给出明确提示。
 
+### 对话上下文与历史
+
+窗口默认保留 20 轮，超出部分压成摘要而不是丢弃；但模型 `max_seq=96`，实际送进 prompt 的只有「摘要 + 最近几轮」。`--context-turns` 可调，`--no-context` 可关。
+
+- `/compact` 手动压缩旧对话，`/context` 查看实际上下文，`/save` `/load` 手动存读；
+- 对话自动存到 `data/chat_history.json`，下次启动恢复；`--no-history` 可不留痕；
+- 异常写进 `data/chat.log`，窗口一关也能查；`/clear` 清空历史。
+
 实现细节：
 
 - `sinai_nn/chat/web.py`：纯标准库，urllib 直连 Bing 搜索页解析标题/摘要/链接；带 1 小时磁盘缓存、代理失败自动直连、任何异常静默降级。不引入新依赖。
-- `sinai_nn/chat/reasoning.py`：问题分类、检索词改写、bigram 证据打分、答案句抽取；离线知识库答案优先且直接采用，避免被网页证据淹没。
+- `sinai_nn/chat/reasoning.py`：问题分类、检索词同义扩展、bigram 证据打分 + 来源可信度排序、答案句抽取、算式直算；离线知识库答案优先且直接采用，避免被网页证据淹没。网页 URL 会解码后只显示域名 + 路径尾部。
 - `sinai_nn/chat/data.py` 里有极小的内置常识兜底表（如「人有几个耳朵」→「人有两个耳朵。」）。命中时推理轨迹会标注「内置常识」，不伪装成 Web 证据；没收录的常识问法仍可能答不出。
 - 网络不可用时完整降级到离线知识库，对话不会报错或卡住。
 
@@ -246,6 +257,10 @@ docs/
     config.json       # 外部配置（入库）
     default_docs.json # 外部默认章节（入库）
 CONTRIBUTING.md       # 词表贡献指南
+MODEL_CARD.md         # 模型卡：能力边界与局限
+CHANGELOG.md          # 更新记录
+start_chat.bat        # Windows 一键启动对话窗口
+.github/workflows/tests.yml  # GitHub Actions 自动跑测试
 chat.py / chat_window.py / run.py / prepare_crosswoz.py
 tests/                # 梯度校验、语料接入、规模配置测试
 ```
