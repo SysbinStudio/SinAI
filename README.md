@@ -49,7 +49,7 @@ python -m unittest discover -s tests -v
 
 ```bash
 python chat.py train --preset tiny      # 39 万参数，秒级
-python chat.py train --preset balanced  # 2778 万参数，本机实测甜点
+python chat.py train --preset balanced  # 2778 万参数，作者机器实测甜点
 python chat.py reason "问题"            # 推理功能与模型规模无关
 ```
 
@@ -59,14 +59,14 @@ python chat.py reason "问题"            # 推理功能与模型规模无关
 python chat.py train --preset balanced --layers 6  # 用预设的其他值，但只跑 6 层
 ```
 
-本机（8GB 内存 / 4 核）实测速度，batch=16、seq=48：
+作者机器（8GB 内存 / 4 核）实测速度，batch=16、seq=48：
 
 | 预设 | 参数量 | 训练内存 | 速度 | 500 步耗时 |
 |---|---|---|---|---|
 | tiny | 39 万 | <0.01 GB | 0.01s/步 | 秒级 |
 | balanced | **2778 万** | 0.41 GB | 7.0s/步 | **约 58 分钟** |
 | medium | 1.1 亿 | 1.65 GB | 15.8s/步 | 5+ 小时 |
-| large / 70b / 72b | 53 亿+ | 79 GB+ | — | 本机跑不动 |
+| large / 70b / 72b | 53 亿+ | 79 GB+ | — | 作者机器跑不动 |
 
 `balanced` 是当前 39 万参数的 71 倍。再往上不是装不进内存，而是**算力不够**：注意力是 O(n²·d)，层数叠上去代价非线性（8 层→10 层，速度从 7s 涨到 14.8s）。
 
@@ -145,9 +145,9 @@ python chat.py reason "用了什么框架" --no-web
 
 ## 在 VS Code 里跑不起来？
 
-这台机器装了好几个 Python：VS Code 默认挑中的 3.15 和 WindowsApps 存根都**没有 NumPy**，会报 `ModuleNotFoundError: No module named 'numpy'` 或 `Python was not found; run without arguments to install from the Microsoft Store`。只有 WorkBuddy 自带的 3.13 装了 NumPy 2.5.5，对话窗口已在那个解释器下实测通过。
+作者机器装了好几个 Python：VS Code 默认挑中的 3.15 和 WindowsApps 存根都**没有 NumPy**，会报 `ModuleNotFoundError: No module named 'numpy'` 或 `Python was not found; run without arguments to install from the Microsoft Store`。只有 WorkBuddy 自带的 3.13 装了 NumPy 2.5.5，对话窗口已在那个解释器下实测通过。
 
-项目里已经放好 `.vscode/settings.json`，把解释器固定到验证过的 3.13。重新打开 `G:/SinAI` 文件夹（或重载窗口）即可；前提是 VS Code 装了 Microsoft 的 Python 扩展，否则这些设置不生效。这个文件含本机路径，已加入 `.gitignore`，不会提交到 GitHub。重新打开后如果还是不对，命令面板执行 `Python: Select Interpreter`，手动选带 NumPy 的 3.13。
+项目里已经放好 `.vscode/settings.json`，把解释器固定到验证过的 3.13。重新打开项目文件夹（或重载窗口）即可；前提是 VS Code 装了 Microsoft 的 Python 扩展，否则这些设置不生效。这个文件含作者本机路径，已加入 `.gitignore`，不会提交到 GitHub。重新打开后如果还是不对，命令面板执行 `Python: Select Interpreter`，手动选带 NumPy 的 3.13。
 
 换机器或仍不生效时二选一：
 
@@ -156,7 +156,7 @@ python chat.py reason "用了什么框架" --no-web
 
 另外三个常见坑：
 
-- **建议打开 `G:/SinAI` 文件夹**，但已不再强制要求工作目录：模型、语料、知识库路径现在都由 `sinai_nn/paths.py` 相对项目根解析，从任意目录启动都能找到 `checkpoints/` 和 `data/`。
+- **建议打开项目根目录**，但已不再强制要求工作目录：模型、语料、知识库路径现在都由 `sinai_nn/paths.py` 相对项目根解析，从任意目录启动都能找到 `checkpoints/` 和 `data/`。
 - **`chat_window.py` 是交互式窗口**，启动后停在 `你>` 等输入是正常的，不是卡死。输入 `/help` 看命令，`/quit` 退出。
 - **`run.py` / `chat.py` 不带参数只打印帮助**。要写 `python run.py train`、`python chat.py talk` 或 `python chat_window.py`。
 
@@ -223,8 +223,8 @@ cd docs && php -S 127.0.0.1:8080
 - 纯英文输入不再交给生成模型：词表里虽有英文字母，但模型只学过中文任务型对话，`hello` 会被接成酒店/餐厅名碎片。现在常见英文寒暄直接回中文，其余英文输入给出能力提示；含中文的混合输入（如「Python 是什么」）仍走正常流程。
 - 已知不足：知识库是轻量 bigram 检索，短句或泛化问法偶尔会误命中 CrossWOZ 的领域条目；生成小模型的回复仍不稳定，遇到不相关的输出直接换个说法即可。
 - 推理走的是"检索证据 + 规则筛选"流程，不是模型内生的逻辑推理；复杂多跳问题（需要跨多条证据推导）目前拆不动。
-- `balanced` 档 2778 万参数是本机实测能训练的上限附近；参数变多不等于变聪明——语料仍是那 7.8 万行 CrossWOZ，模型容量大了也学不出更多知识，只是拟合得更细。
-- 72B 配置只是架构支持（精确参数量计算 + memmap 分片），这台 8GB 机器跑不动；详见主线 README 的规模章节。
+- `balanced` 档 2778 万参数是作者机器实测能训练的上限附近；参数变多不等于变聪明——语料仍是那 7.8 万行 CrossWOZ，模型容量大了也学不出更多知识，只是拟合得更细。
+- 72B 配置只是架构支持（精确参数量计算 + memmap 分片），作者这台 8GB 机器跑不动；详见主线 README 的规模章节。
 
 ---
 
