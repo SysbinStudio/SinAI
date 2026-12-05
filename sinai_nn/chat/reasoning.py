@@ -1,5 +1,6 @@
 """思维链推理：理解 → 拆解 → 检索 → 筛选 → 综合作答。
 
+算式是例外：识别为算术表达式时直接计算，不检索、也不交给小模型。
 这不是大模型式的"涌现推理"，而是显式的、可查看的流程：
 1. 识别问题类型（定义 / 事实 / 比较 / 原因 / 开放）；
 2. 生成 1~3 条检索词（原问题、补上疑问词、去掉停用词）；
@@ -10,7 +11,11 @@
 任何一步失败都降级：网络不可用 → 用离线知识库；证据质量低 → 如实说明。
 """
 
+import ast
+import math
+import operator
 import re
+import unicodedata
 
 from .data import KnowledgeRetriever, _bigrams, common_sense_answer, is_chitchat
 from .web import web_search
@@ -20,6 +25,132 @@ _QUESTION_SUFFIX = ("吗", "呢", "吧", "啊")
 _MAX_EVIDENCE_CHARS = 220
 _TITLE_SUFFIX = re.compile(r"[_\-—|].*$")
 _NON_WORD = re.compile(r"[\s，,。.！!？?（）()《》「」\"'’‘:：]+")
+
+
+# ---------------------------------------------------------------------------
+# 算式直接计算：AST 白名单解析，不 eval 任意输入
+# ---------------------------------------------------------------------------
+_BIN_OPS = {
+    ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+    ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod, ast.Pow: operator.pow,
+}
+_UNARY_OPS = {ast.UAdd: operator.pos, ast.USub: operator.neg}
+_MATH_FUNCS = {
+    "abs": abs, "round": round, "sqrt": math.sqrt, "pow": math.pow,
+    "min": min, "max": max, "sin": math.sin, "cos": math.cos, "tan": math.tan,
+    "log": math.log, "log10": math.log10, "exp": math.exp,
+    "floor": math.floor, "ceil": math.ceil,
+}
+_MATH_CONSTANTS = {"pi": math.pi, "e": math.e}
+_CALC_PREFIXES = ("帮我算一下", "帮我算算", "算一下", "算算", "计算一下", "计算", "算")
+_CALC_SUFFIXES = (
+    "等于多少", "是多少", "结果是多少", "结果是什么", "等于几",
+    "是什么", "等于", "=?", "？", "?", "。", ".",
+)
+_CALC_ALLOWED = re.compile(r"^[0-9a-zA-Z\s+\-*/().,%]+$")
+_DATE_LIKE = re.compile(r"^\d{4}[-/]\d{1,2}[-/]\d{1,2}$")
+_MAX_EXPR_CHARS = 200
+_MAX_EXPONENT = 1000
+_MAX_ABS_VALUE = 1e100
+
+
+class _CalcError(ValueError):
+    """算式里有可解释的限制或错误，消息直接展示给用户。"""
+
+
+def _normalize_expression(text):
+    """统一全角/常见数学符号，再交给 AST 解析。"""
+    value = unicodedata.normalize("NFKC", (text or "").strip())
+    for old, new in (("×", "*"), ("÷", "/"), ("−", "-"), ("–", "-"),
+                     ("—", "-"), ("·", "*"), ("＾", "^")):
+        value = value.replace(old, new)
+    return value.replace("^", "**")
+
+
+def extract_expression(text):
+    """剥掉「算一下 / 等于多少」等包装，返回纯算式；非算式返回空串。"""
+    value = _normalize_expression(text)
+    changed = True
+    while changed:
+        changed = False
+        for prefix in _CALC_PREFIXES:
+            if value.startswith(prefix):
+                value = value[len(prefix):].strip()
+                changed = True
+                break
+        for suffix in _CALC_SUFFIXES:
+            if value.endswith(suffix):
+                value = value[:-len(suffix)].strip()
+                changed = True
+                break
+    return value
+
+
+def _eval_calc_node(node):
+    """只递归计算白名单 AST 节点，其它节点一律拒绝。"""
+    if isinstance(node, ast.Expression):
+        return _eval_calc_node(node.body)
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
+            raise _CalcError("只支持数字")
+        return node.value
+    if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY_OPS:
+        return _UNARY_OPS[type(node.op)](_eval_calc_node(node.operand))
+    if isinstance(node, ast.BinOp) and type(node.op) in _BIN_OPS:
+        left = _eval_calc_node(node.left)
+        right = _eval_calc_node(node.right)
+        if isinstance(node.op, ast.Pow) and abs(right) > _MAX_EXPONENT:
+            raise _CalcError("指数太大")
+        result = _BIN_OPS[type(node.op)](left, right)
+        if isinstance(result, complex):
+            raise _CalcError("不支持复数结果")
+        if isinstance(result, (int, float)) and abs(result) > _MAX_ABS_VALUE:
+            raise _CalcError("结果太大")
+        return result
+    if isinstance(node, ast.Call):
+        if (not isinstance(node.func, ast.Name) or node.func.id not in _MATH_FUNCS
+                or node.keywords):
+            raise _CalcError("不支持这个函数")
+        return _MATH_FUNCS[node.func.id](*[_eval_calc_node(arg) for arg in node.args])
+    if isinstance(node, ast.Name) and node.id in _MATH_CONSTANTS:
+        return _MATH_CONSTANTS[node.id]
+    raise _CalcError("只支持四则运算和常见函数")
+
+
+def _format_calc_result(value):
+    if isinstance(value, int):
+        result = value
+    else:
+        if not math.isfinite(value):
+            raise _CalcError("结果不是有限数字")
+        result = int(round(value)) if abs(value - round(value)) < 1e-12 else value
+    return str(result) if isinstance(result, int) else f"{result:.12g}"
+
+
+def try_calculate(text):
+    """返回 ``(答案, 算式, 错误)``；不是算式时三者都是 None。
+
+    ``错误`` 是给人看的中文说明（如「除数不能为 0」），此时 ``答案`` 为 None。
+    """
+    expression = extract_expression(text)
+    if not expression or len(expression) > _MAX_EXPR_CHARS:
+        return None, None, None
+    if not _CALC_ALLOWED.match(expression) or _DATE_LIKE.match(expression):
+        return None, None, None
+    if not re.search(r"\d", expression) or not re.search(r"[+\-*/%(]", expression):
+        return None, None, None
+    try:
+        value = _eval_calc_node(ast.parse(expression, mode="eval"))
+        return _format_calc_result(value), expression, None
+    except _CalcError as exc:
+        return None, expression, str(exc)
+    except ZeroDivisionError:
+        return None, expression, "除数不能为 0"
+    except OverflowError:
+        return None, expression, "数值太大"
+    except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
+        return None, expression, "算式格式不对或含有不支持的写法"
 
 
 def _title_key(text):
@@ -180,6 +311,15 @@ def reason(query, web_searcher=web_search, max_evidence=5, use_web=True, context
     trace = []
     if not query:
         return "", trace
+
+    # 算式不检索、不生成：直接算出结果，轨迹里如实标注。
+    calc_answer, expression, calc_error = try_calculate(query)
+    if expression:
+        result = calc_error or f"{expression} = {calc_answer}"
+        trace.append(("理解", f"识别为算式：{expression}"))
+        trace.append(("计算", result))
+        return result, trace
+
     if is_chitchat(query):
         trace.append(("理解", "识别为闲聊/情感句，不做检索"))
         return "", trace
