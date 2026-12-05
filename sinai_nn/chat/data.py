@@ -176,13 +176,27 @@ def _bigrams(text):
     return set(cleaned[i:i + 2] for i in range(len(cleaned) - 1)) or {cleaned}
 
 
+# 「是什么 / 怎么样 / 多少」这类问法本身不带主题，只靠它们算相似度会让
+# 「python是什么？」蹭到「车型是什么？」等 CrossWOZ 条目。打分仍保留
+# 这些片段以维持原有分数，但要求查询与候选至少共享一个主题 bigram。
+_GENERIC_QUESTION_GRAMS = {
+    "是什", "什么", "么？", "么?", "怎么", "么样", "样？", "样?",
+    "多少", "少？", "少?", "为什", "为何",
+}
+
+
+def _topic_bigrams(text):
+    return _bigrams(text) - _GENERIC_QUESTION_GRAMS
+
+
 class KnowledgeRetriever:
     """基于字符 bigram Jaccard 的轻量检索器，给问答提供知识来源。"""
 
     def __init__(self, pairs=KNOWLEDGE, threshold=0.16, prefer=BASE_KNOWLEDGE):
         # 预计算 bigram；同时记住哪些是内置条目，检索时让它们优先于外部数据
         preferred = set(prefer)
-        self.entries = [(q, a, _bigrams(q + a), _bigrams(q), (q, a) in preferred)
+        self.entries = [(q, a, _bigrams(q + a), _bigrams(q),
+                         _topic_bigrams(q + a), (q, a) in preferred)
                         for q, a in pairs]
         self.threshold = float(threshold)
 
@@ -190,8 +204,12 @@ class KnowledgeRetriever:
         q_grams = _bigrams(query)
         if not q_grams:
             return []
+        q_topic = _topic_bigrams(query)
         scored = []
-        for question, answer, grams, question_grams, is_base in self.entries:
+        for question, answer, grams, question_grams, topic_grams, is_base in self.entries:
+            # 主题门禁：问法相似但主题完全不同时不参与排名
+            if q_topic and not (q_topic & topic_grams):
+                continue
             inter = len(q_grams & grams)
             union = len(q_grams | grams)
             score = inter / union if union else 0.0
@@ -217,16 +235,22 @@ def build_corpus_ids(tokenizer):
 
 
 _CORPUS_GRAMS = None
+_CORPUS_TOPIC_GRAMS = None
 
 
 def retrieve_chat_reply(query, threshold=0.12):
     """兜底接话：找语料里最相似的一句，返回它的下一句。"""
-    global _CORPUS_GRAMS
+    global _CORPUS_GRAMS, _CORPUS_TOPIC_GRAMS
     if _CORPUS_GRAMS is None:
         _CORPUS_GRAMS = [_bigrams(line) for line in CORPUS]
+        _CORPUS_TOPIC_GRAMS = [_topic_bigrams(line) for line in CORPUS]
     q_grams = _bigrams(query)
+    q_topic = _topic_bigrams(query)
     best_score, best_index = 0.0, None
     for index, grams in enumerate(_CORPUS_GRAMS):
+        # 与知识库一致：问法相似但主题无关时不参与兜底
+        if q_topic and not (q_topic & _CORPUS_TOPIC_GRAMS[index]):
+            continue
         union = len(q_grams | grams)
         score = len(q_grams & grams) / union if union else 0.0
         if score > best_score:
@@ -265,6 +289,52 @@ def greeting_reply(query):
     """常见英文寒暄直接给中文对应句，不让分布外输入交给生成模型。"""
     key = (query or "").strip().lower().rstrip("!！.。?？~～ ")
     return SIMPLE_GREETINGS.get(key)
+
+
+# 闲聊/情感句不是可检索的问题：/reason 遇到它们不该去搜同名电影/歌曲。
+_CHITCHAT_HINTS = (
+    "喜欢你", "爱你", "想你", "念你", "晚安", "拜拜", "再见",
+    "谢谢", "感谢", "对不起", "抱歉", "辛苦了", "哈哈哈", "加油",
+    "你好", "您好", "早上好", "下午好",
+)
+_QUESTION_HINTS = (
+    "?", "？", "吗", "呢", "什么", "怎么", "为什么", "谁",
+    "哪", "多少", "几", "如何", "是否", "定义", "原因", "区别",
+)
+
+CHITCHAT_REPLIES = {
+    "你好": "你好呀有什么可以帮你的吗",
+    "您好": "你好呀有什么可以帮你的吗",
+    "早上好": "早上好今天过得怎么样",
+    "下午好": "下午好有什么可以帮你的吗",
+    "晚安": "晚安下次聊",
+    "再见": "再见下次聊",
+    "拜拜": "再见下次聊",
+    "谢谢": "不客气有问题再来问我",
+    "感谢": "不客气有问题再来问我",
+    "对不起": "没关系有什么可以帮你的吗",
+    "抱歉": "没关系有什么可以帮你的吗",
+    "辛苦了": "不客气有问题再来问我",
+    "我喜欢你": "谢谢你，不过我是按证据回答问题的小模型，换个问题试试吧",
+    "我爱你": "谢谢你，不过我是按证据回答问题的小模型，换个问题试试吧",
+    "我想你": "我只是一个命令行小模型，有问题随时问我吧",
+}
+
+
+def is_chitchat(text):
+    """输入是否是闲聊/情感表达，而不是需要检索的问题。"""
+    value = (text or "").strip().lower()
+    if not value:
+        return False
+    if any(hint in value for hint in _QUESTION_HINTS):
+        return False
+    return any(hint in value for hint in _CHITCHAT_HINTS)
+
+
+def chitchat_reply(query):
+    """给常见闲聊句一个安全回复，避免交给小模型拼出不相关的话。"""
+    key = (query or "").strip().lower().rstrip("!！.。?？~～ ")
+    return CHITCHAT_REPLIES.get(key)
 
 
 def is_latin_heavy(text, min_letters=2, ratio=0.6):

@@ -12,12 +12,32 @@
 
 import re
 
-from .data import KnowledgeRetriever, _bigrams
+from .data import KnowledgeRetriever, _bigrams, is_chitchat
 from .web import web_search
 
 _STOPWORDS = ("请问", "一下", "帮我", "告诉", "我想", "知道", "这个", "那个", "什么", "怎么", "为什么")
 _QUESTION_SUFFIX = ("吗", "呢", "吧", "啊")
 _MAX_EVIDENCE_CHARS = 220
+_TITLE_SUFFIX = re.compile(r"[_\-—|].*$")
+_NON_WORD = re.compile(r"[\s，,。.！!？?（）()《》「」\"'’‘:：]+")
+
+
+def _title_key(text):
+    """把标题归一成可比较的关键词，用于识别「整句查询只命中同名标题」。"""
+    return _NON_WORD.sub("", _TITLE_SUFFIX.sub("", text or ""))
+
+
+def build_context_query(query, context=""):
+    """把最近两轮对话带到检索词里，处理「它多少钱」这类承接句。"""
+    value = (query or "").strip()
+    if not context:
+        return value
+    lines = [line.strip() for line in str(context).splitlines() if line.strip()][-2:]
+    tail = " ".join(re.sub(r"^(问|答):", "", line) for line in lines).strip()
+    if not tail or tail in value:
+        return value
+    joined = f"{tail[-80:]} {value}".strip()
+    return joined[:160]
 
 
 def classify_question(query):
@@ -149,32 +169,40 @@ def extract_answer(query, evidence):
     return f"{sentence}（来源：{url}）" if url else sentence
 
 
-def reason(query, web_searcher=web_search, max_evidence=5, use_web=True):
+def reason(query, web_searcher=web_search, max_evidence=5, use_web=True, context=None):
     """执行思维链，返回 ``(answer, trace)``。
 
     ``trace`` 是 ``[("步骤名", "说明"), ...]``，便于窗口里逐行展示。
-    ``web_searcher`` 可注入，便于测试时离线替身。
+    ``web_searcher`` 可注入，便于测试时离线替身；``context`` 是最近对话文本，
+    用于把「它多少钱」这类承接句补成可检索的问题。
     """
     query = (query or "").strip()
     trace = []
     if not query:
         return "", trace
+    if is_chitchat(query):
+        trace.append(("理解", "识别为闲聊/情感句，不做检索"))
+        return "", trace
 
     # 1. 理解问题
     question_type = classify_question(query)
-    trace.append(("理解", f"问题类型：{question_type}"))
+    effective_query = build_context_query(query, context)
+    if effective_query != query:
+        trace.append(("理解", f"问题类型：{question_type}（已带入对话上下文）"))
+    else:
+        trace.append(("理解", f"问题类型：{question_type}"))
 
     # 2. 拆解检索词
-    queries = build_search_queries(query, question_type)
+    queries = build_search_queries(effective_query, question_type)
     trace.append(("拆解", "检索词：" + " / ".join(queries)))
 
     # 3. 检索证据（先离线知识库，再 Web）
     evidence = []
-    offline = KnowledgeRetriever().retrieve(query, top_k=2)
+    offline = KnowledgeRetriever().retrieve(effective_query, top_k=2)
     accepted = 0
     # 用去掉疑问词后的实质词做门槛，避免「是什么」这类通用词蹭到
     # CrossWOZ 的酒店/餐厅条目（如「量子计算是什么」→「高档型酒店」）。
-    keywords = queries[1] if len(queries) > 1 else query
+    keywords = queries[1] if len(queries) > 1 else effective_query
     key_grams = _bigrams(keywords)
     for _, question, answer in offline:
         hit = key_grams & (_bigrams(question) | _bigrams(answer))
@@ -202,17 +230,26 @@ def reason(query, web_searcher=web_search, max_evidence=5, use_web=True):
         return "", trace
 
     # 4. 筛选与证据打分
-    scored = [(score_evidence(query, item), item) for item in evidence]
+    scored = [(score_evidence(effective_query, item), item) for item in evidence]
     scored = [(score, item) for score, item in scored if score > 0.01]
     scored.sort(key=lambda pair: pair[0], reverse=True)
     top = [item for _, item in scored[:max_evidence]]
     if not top:
         trace.append(("筛选", "证据相关度太低，放弃作答"))
         return "", trace
+    # 整句只命中同名网页标题（如「星际穿越」→ 百科词条）不算回答；
+    # 离线知识库的「标题」就是问题本身，不能按这条规则误杀。
+    query_key = _title_key(query)
+    title_echoes = [item for item in top
+                    if item.get("source") != "offline"
+                    and _title_key(item.get("title", "")) == query_key]
+    if query_key and question_type == "开放" and title_echoes and len(title_echoes) == len(top):
+        trace.append(("筛选", "只命中同名标题，不像真实问题，放弃作答"))
+        return "", trace
     trace.append(("筛选", f"保留 {len(top)} 条，最高相关度 {scored[0][0]:.2f}"))
 
     # 5. 综合作答
-    answer = extract_answer(query, top)
+    answer = extract_answer(effective_query, top)
     if not answer:
         trace.append(("综合", "证据里没有能直接回答的句子"))
         return "", trace

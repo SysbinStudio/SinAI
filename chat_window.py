@@ -17,7 +17,8 @@ from sinai_nn.chat import (
 )
 from sinai_nn.chat.config import get_preset, list_presets
 from sinai_nn.chat.data import (
-    CORPUS, greeting_reply, is_latin_heavy, retrieve_chat_reply,
+    CORPUS, chitchat_reply, greeting_reply, is_chitchat, is_latin_heavy,
+    retrieve_chat_reply,
 )
 from sinai_nn.chat.reasoning import (
     classify_question, format_trace, is_reliable_hit, reason,
@@ -124,6 +125,9 @@ class ChatWindow:
         greeting = greeting_reply(query)
         if greeting:
             return [("语料", greeting)]
+        chitchat = chitchat_reply(query)
+        if chitchat:
+            return [("语料", chitchat)]
         if is_latin_heavy(query):
             return [("语料", "我主要用中文对话。试试「你好」，或者问我这个项目本身的问题。")]
 
@@ -131,7 +135,7 @@ class ChatWindow:
         # 小模型常给出「类型的，推荐给我吗？」这类通顺但无意义的接话，
         # 比联网证据更不可信。
         if self.auto_reason and classify_question(query) in ("定义", "事实", "原因", "比较"):
-            answer, trace = reason(query)
+            answer, trace = reason(query, context=self.conversation.context())
             if answer:
                 self.last_trace = trace
                 return [("推理", answer)]
@@ -160,7 +164,7 @@ class ChatWindow:
                 parts.append(("语料", fallback))
             elif self.auto_reason:
                 # 生成和语料都没接住时，交给思维链 + Web 检索兜底
-                answer, trace = reason(query)
+                answer, trace = reason(query, context=self.conversation.context())
                 if answer:
                     parts.append(("推理", answer))
                     self.last_trace = trace
@@ -223,7 +227,21 @@ class ChatWindow:
             if not question:
                 print(color("用法: /reason 问题，例如 /reason Python 是什么", "red"))
                 return
-            answer, trace = reason(question)
+            if is_chitchat(question):
+                print(color("（闲聊不是可检索的问题，转为普通对话）", "dim"))
+                parts = self.reply(question)
+                if any(source == "生成" for source, _ in parts):
+                    parts = [("语料", "我只会按证据回答问题，换个具体的问题试试吧")]
+                self.conversation.add("user", question)
+                if not parts:
+                    parts = [("语料", "（没想好怎么接，换个说法试试）")]
+                for source, text in parts:
+                    tag = color(f"[{source}]", "yellow" if source == "生成" else "blue")
+                    print(f"{color('小AI', 'green')} {tag}: {text}")
+                    self.conversation.add("assistant", text)
+                print()
+                return
+            answer, trace = reason(question, context=self.conversation.context())
             print(color("推理轨迹：", "bold"))
             print(format_trace(trace))
             print()
