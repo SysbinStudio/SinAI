@@ -7,7 +7,7 @@ import os
 import tempfile
 import unittest
 
-from sinai_nn.chat.data import is_chitchat
+from sinai_nn.chat.data import common_sense_answer, is_chitchat
 from sinai_nn.chat.reasoning import (
     build_context_query, build_search_queries, classify_question,
     extract_answer, format_trace, reason, score_evidence,
@@ -39,6 +39,7 @@ class TestQuestionUnderstanding(unittest.TestCase):
         self.assertEqual(classify_question("为什么天是蓝的"), "原因")
         self.assertEqual(classify_question("A 和 B 的区别"), "比较")
         self.assertEqual(classify_question("今天天气怎么样"), "事实")
+        self.assertEqual(classify_question("人有几个耳朵"), "事实")
 
     def test_build_search_queries(self):
         queries = build_search_queries("请问 Python 是什么？")
@@ -148,6 +149,21 @@ class TestContextAwareReasoning(unittest.TestCase):
         reason("它多少钱", web_searcher=searcher,
                context="问:故宫门票\n答:旺季60元")
         self.assertTrue(any("故宫门票" in query for query in seen))
+
+
+class TestCommonSenseFallback(unittest.TestCase):
+    def test_common_sense_answer(self):
+        self.assertEqual(common_sense_answer("人有几个耳朵？"), "人有两个耳朵。")
+        self.assertIsNone(common_sense_answer("量子计算是什么"))
+
+    def test_reason_uses_common_sense_without_web(self):
+        def forbidden(*args, **kwargs):
+            self.fail("内置常识命中时不应触发 Web 检索")
+
+        answer, trace = reason("人有几个耳朵", web_searcher=forbidden)
+        self.assertEqual(answer, "人有两个耳朵。")
+        self.assertTrue(any("内置常识" in detail for _, detail in trace))
+        self.assertFalse(any(step == "拆解" for step, _ in trace))
 
 
 class TestWebParsing(unittest.TestCase):

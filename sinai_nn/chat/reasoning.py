@@ -12,7 +12,7 @@
 
 import re
 
-from .data import KnowledgeRetriever, _bigrams, is_chitchat
+from .data import KnowledgeRetriever, _bigrams, common_sense_answer, is_chitchat
 from .web import web_search
 
 _STOPWORDS = ("请问", "一下", "帮我", "告诉", "我想", "知道", "这个", "那个", "什么", "怎么", "为什么")
@@ -49,7 +49,7 @@ def classify_question(query):
         return "比较"
     if any(token in text for token in ("是什么", "什么是", "定义", "意思")):
         return "定义"
-    if re.search(r"\d|谁|哪|何时|什么时候|多少|哪里|怎样|怎么样|如何", text):
+    if re.search(r"\d|几|谁|哪|何时|什么时候|多少|哪里|怎样|怎么样|如何", text):
         return "事实"
     return "开放"
 
@@ -186,6 +186,13 @@ def reason(query, web_searcher=web_search, max_evidence=5, use_web=True, context
 
     # 1. 理解问题
     question_type = classify_question(query)
+    # 内置常识兜底：Web 对这类高频常识问法召回很差，来源要如实标注。
+    common = common_sense_answer(query)
+    if common:
+        trace.append(("理解", f"问题类型：{question_type}（内置常识命中）"))
+        trace.append(("检索", "内置常识命中，跳过 Web"))
+        trace.append(("综合", "引用 内置常识"))
+        return common, trace
     effective_query = build_context_query(query, context)
     if effective_query != query:
         trace.append(("理解", f"问题类型：{question_type}（已带入对话上下文）"))

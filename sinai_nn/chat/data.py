@@ -337,6 +337,25 @@ def chitchat_reply(query):
     return CHITCHAT_REPLIES.get(key)
 
 
+# 极小的内置常识集：Web 召回失败时兜底，明确标注来源，不伪装成检索证据。
+# 这不是"通用知识库"，只是几个高频常识问法的示例，可按需扩充。
+COMMON_SENSE = {
+    "人有几个耳朵": "人有两个耳朵。",
+    "人有几只耳朵": "人有两个耳朵。",
+    "人有多少只耳朵": "人有两个耳朵。",
+    "人有几个眼睛": "人有两个眼睛。",
+    "一年有几个月": "一年有十二个月。",
+    "一周有几天": "一周有七天。",
+}
+
+
+def common_sense_answer(query):
+    """查询内置常识；返回 None 表示没有收录。"""
+    key = "".join(ch for ch in (query or "").strip().lower()
+                  if not ch.isspace() and ch not in "?？!！.。,，、~～")
+    return COMMON_SENSE.get(key)
+
+
 def is_latin_heavy(text, min_letters=2, ratio=0.6):
     """输入是否以拉丁字母为主（且不含中文）。
 
