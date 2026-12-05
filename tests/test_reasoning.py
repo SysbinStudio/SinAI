@@ -9,7 +9,7 @@ import unittest
 
 from sinai_nn.chat.data import common_sense_answer, is_chitchat
 from sinai_nn.chat.reasoning import (
-    build_context_query, build_search_queries, classify_question,
+    _format_source, build_context_query, build_search_queries, classify_question,
     extract_answer, format_trace, reason, score_evidence, try_calculate,
 )
 from chat import build_answer
@@ -49,6 +49,12 @@ class TestQuestionUnderstanding(unittest.TestCase):
         self.assertTrue(any("定义" in item for item in queries))
         self.assertEqual(len(queries), len(set(queries)))
 
+    def test_search_query_expansion(self):
+        queries = build_search_queries("怎么安装 Python")
+        self.assertTrue(any("方法" in item for item in queries), queries)
+        self.assertTrue(any("编程" in item for item in queries), queries)
+        self.assertEqual(len(queries), len(set(queries)))
+
     def test_empty_query(self):
         self.assertEqual(build_search_queries(""), [])
 
@@ -65,11 +71,26 @@ class TestEvidenceScoring(unittest.TestCase):
         plain = dict(item, source="web")
         self.assertGreater(score_evidence("问", item), score_evidence("问", plain))
 
+    def test_trusted_source_ranks_higher(self):
+        base = {"title": "Python 编程", "snippet": "Python 是一种编程语言介绍"}
+        trusted = dict(base, url="https://baike.baidu.com/item/Python")
+        low = dict(base, url="https://wenku.baidu.com/view/123")
+        self.assertGreater(score_evidence("Python 是什么", trusted),
+                           score_evidence("Python 是什么", low))
+
+    def test_source_url_is_decoded_and_shortened(self):
+        url = "https://baike.baidu.com/item/Python%20%E7%BC%96%E7%A8%8B?from=search"
+        shown = _format_source(url)
+        self.assertIn("baike.baidu.com", shown)
+        self.assertIn("Python 编程", shown)
+        self.assertNotIn("%E", shown)
+        self.assertNotIn("from=search", shown)
+
     def test_extract_answer_prefers_definition(self):
         answer = extract_answer("Python 是什么", FAKE_RESULTS)
         self.assertIn("Python 是一种", answer)
         self.assertNotIn("阅读更多", answer)
-        self.assertIn("https://", answer)
+        self.assertIn("example.com", answer)
 
     def test_extract_answer_skips_question_title(self):
         title_only = [{"title": "Python 是什么？", "snippet": "一、Python 是什么？", "url": "u"}]

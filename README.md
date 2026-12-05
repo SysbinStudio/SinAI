@@ -32,6 +32,7 @@ python prepare_crosswoz.py         # 从 data/crosswoz/train.json.zip 重建语�
 # —— 命令行对话窗口（推荐）——
 python chat_window.py              # 多轮上下文 + 历史 + 斜杠命令
 # 或：python chat.py window
+# Windows 也可双击 start_chat.bat（脚本里的 Python 路径按本机改一下）
 
 # —— 模型规模 ——
 python -c "from sinai_nn.chat.config import list_presets; list_presets()"
@@ -46,8 +47,10 @@ python -m unittest discover -s tests -v
 python run.py train --epochs 100 --batch-size 32 --lr 0.005 \
   --hidden 96 --head-hidden 48 --optimizer sgd --weights 1 1 1
 python chat.py train --steps 1500 --dim 96 --heads 4 --layers 3 --lr 0.002
-python chat_window.py --temperature 0.6 --context-turns 12
+python chat_window.py --temperature 0.6 --context-turns 20
 ```
+
+更多文档：[模型卡](MODEL_CARD.md)（能力边界与局限）、[更新记录](CHANGELOG.md)。
 
 ---
 
@@ -191,11 +194,11 @@ python chat_window.py --device gpu
 
 `python chat_window.py` 打开交互窗口，比 `chat.py talk` 多了三样东西：
 
-- **多轮上下文**：把最近几轮对话拼进 prompt，生成时能"记得"前面说了什么（`--no-context` 可关）；
-- **历史记录**：`/history` 看带时间戳的完整对话，`/clear` 清空；
-- **斜杠命令**：`/help` 帮助、`/config` 当前配置与参数量、`/presets` 列出所有规模预设（含 72B）、`/reset` 重载模型、`/seed N` 改随机种子、`/quit` 退出。
+- **多轮上下文**：默认保留 20 轮，超出部分压成摘要（`--context-turns` 可调，`--no-context` 可关）。模型 `max_seq=96`，所以实际送进 prompt 的是「摘要 + 最近几轮」；
+- **历史记录**：`/history` 看带时间戳的完整对话和摘要，`/clear` 清空；对话自动存到 `data/chat_history.json`，下次启动恢复，`--no-history` 可不留痕；
+- **斜杠命令**：`/compact` 压缩旧对话、`/context` 看实际上下文、`/save` `/load` 手动存读、`/help` 帮助、`/config` 当前配置与参数量、`/presets` 列出所有规模预设（含 72B）、`/reset` 重载模型、`/seed N` 改随机种子、`/quit` 退出。异常会写进 `data/chat.log`。
 
-窗口启动时显示模型、参数量和三类回复来源的颜色标注。`python chat.py window` 是同一个窗口的快捷入口。
+窗口启动时显示模型、参数量和各类回复来源的颜色标注。`python chat.py window` 是同一个窗口的快捷入口；Windows 下也可双击 `start_chat.bat`。
 
 ### 手写的东西
 
@@ -320,6 +323,10 @@ SinAI/
 ├── chat_window.py               # 命令行对话窗口（多轮上下文 + 命令）
 ├── prepare_crosswoz.py          # CrossWOZ 原始数据 → 对话语料/知识库
 ├── README.md
+├── MODEL_CARD.md                # 模型卡：能力边界与局限
+├── CHANGELOG.md                 # 更新记录
+├── start_chat.bat               # Windows 一键启动对话窗口
+├── .github/workflows/tests.yml  # GitHub Actions 自动跑测试
 ├── requirements.txt
 ├── data/crosswoz/
 │   ├── train.json.zip           # 官方训练集（13.6 MB，5,012 段对话）

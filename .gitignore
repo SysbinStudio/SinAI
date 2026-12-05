@@ -10,6 +10,7 @@ data/crosswoz/crosswoz_corpus.txt
 data/crosswoz/crosswoz_knowledge.json
 data/crosswoz/train.log
 data/*.log
+data/chat_history.json
 
 # Web 检索缓存（联网推理时生成）
 data/web_cache/

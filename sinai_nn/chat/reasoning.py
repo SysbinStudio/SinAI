@@ -16,13 +16,38 @@ import math
 import operator
 import re
 import unicodedata
+import urllib.parse
 
 from .data import KnowledgeRetriever, _bigrams, common_sense_answer, is_chitchat
 from .web import web_search
 
-_STOPWORDS = ("请问", "一下", "帮我", "告诉", "我想", "知道", "这个", "那个", "什么", "怎么", "为什么")
+_STOPWORDS = (
+    "请问", "一下", "帮我", "告诉", "我想", "知道", "这个", "那个",
+    "什么", "怎么", "为什么", "能不能", "可不可以", "请教", "给我",
+)
 _QUESTION_SUFFIX = ("吗", "呢", "吧", "啊")
 _MAX_EVIDENCE_CHARS = 220
+
+# 轻量同义词表：只做检索词扩展，不假装理解语义
+_SYNONYMS = {
+    "python": "Python 编程 语言",
+    "怎样": "方法 步骤",
+    "怎么": "方法 步骤",
+    "如何": "方法 步骤",
+    "为什么": "原因",
+    "多少": "数量 价格",
+    "几": "数量",
+    "哪里": "地点",
+    "何时": "时间",
+    "定义": "定义 介绍",
+    "是什么": "定义 介绍",
+}
+# 可信来源加权；只是启发式，不保证内容正确
+_TRUSTED_HOSTS = (
+    "baike.baidu.com", "wikipedia.org", "gov.cn", "edu.cn", "org.cn",
+    "github.com", "docs.python.org", "developer.mozilla.org", "zhihu.com",
+)
+_LOW_TRUST_HOSTS = ("wenku.baidu.com", "csdn.net", "baijiahao.baidu.com")
 _TITLE_SUFFIX = re.compile(r"[_\-—|].*$")
 _NON_WORD = re.compile(r"[\s，,。.！!？?（）()《》「」\"'’‘:：]+")
 
@@ -185,8 +210,18 @@ def classify_question(query):
     return "开放"
 
 
+def _expansion_terms(text):
+    """按轻量同义词表给出扩展词，只用于补充检索，不改写原问题。"""
+    lower = (text or "").lower()
+    terms = []
+    for token, expansion in _SYNONYMS.items():
+        if token in lower and expansion not in terms:
+            terms.append(expansion)
+    return terms
+
+
 def build_search_queries(query, question_type=None):
-    """把一个问题拆成多条检索词：原句 + 关键词 + 类型补充。"""
+    """把一个问题拆成多条检索词：原句 + 关键词 + 同义词 + 类型补充。"""
     text = (query or "").strip().strip("".join(_QUESTION_SUFFIX))
     if not text:
         return []
@@ -200,6 +235,13 @@ def build_search_queries(query, question_type=None):
     keywords = re.sub(r"[?？!！,，。、\s]+", " ", keywords).strip()
     if keywords and keywords != text and len(keywords) >= 2:
         queries.append(keywords)
+
+    # 同义词扩展：把「怎么」补成「方法 步骤」这类，提升召回
+    expanded = _expansion_terms(text)
+    if expanded:
+        candidate = re.sub(r"\s+", " ", f"{keywords or text} {' '.join(expanded[:2])}").strip()
+        if candidate != text and candidate not in queries and len(candidate) <= 60:
+            queries.append(candidate)
 
     # 类型补充：定义类补"定义 介绍"，原因类补"原因"
     suffix = {"定义": "定义 介绍", "原因": "原因", "比较": "区别 对比"}.get(question_type)
@@ -222,6 +264,16 @@ def is_reliable_hit(query, score, threshold=0.22):
     return score >= threshold
 
 
+def _source_trust(url):
+    """来源可信度启发式：只用于排序，不保证内容正确。"""
+    host = urllib.parse.urlparse(url or "").netloc.lower()
+    if any(domain in host for domain in _TRUSTED_HOSTS):
+        return 0.3
+    if any(domain in host for domain in _LOW_TRUST_HOSTS):
+        return -0.15
+    return 0.0
+
+
 def score_evidence(query, evidence):
     """证据与问题的相关度：摘要为主，标题轻量加权。
 
@@ -238,7 +290,8 @@ def score_evidence(query, evidence):
     overlap = len(question_grams & snippet_grams)
     title_bonus = len(question_grams & title_grams) * 0.15
     offline_bonus = 0.45 if evidence.get("source") == "offline" else 0.0
-    return (overlap + title_bonus) / max(len(question_grams), 1) + offline_bonus
+    return ((overlap + title_bonus) / max(len(question_grams), 1)
+            + offline_bonus + _source_trust(evidence.get("url", "")))
 
 
 def _split_sentences(text):
@@ -260,6 +313,23 @@ _ANSWER_EXCLUDE = (
     "本文", "这篇文章", "系列", "第1篇", "目录", "简介：",
 )
 _DEFINITION_PATTERN = re.compile(r"是(一种|一个|一款|指|由|位于)|定义为|是一种")
+
+
+def _decode_text(value):
+    """把 Bing 偶尔返回的百分号编码文本还原成中文。"""
+    text = value or ""
+    return urllib.parse.unquote(text) if "%" in text else text
+
+
+def _format_source(url, max_chars=60):
+    """来源只显示域名 + 路径尾部，不再把整条编码 URL 打出来。"""
+    text = urllib.parse.unquote(url or "")
+    if not text:
+        return ""
+    parsed = urllib.parse.urlparse(text)
+    path = parsed.path.rstrip("/")
+    display = parsed.netloc + (path[-40:] if path else "")
+    return (display or text)[:max_chars]
 
 
 def extract_answer(query, evidence):
@@ -297,7 +367,8 @@ def extract_answer(query, evidence):
         return ""
     if len(sentence) > _MAX_EVIDENCE_CHARS:
         sentence = sentence[:_MAX_EVIDENCE_CHARS].rstrip() + "…"
-    return f"{sentence}（来源：{url}）" if url else sentence
+    source = _format_source(url)
+    return f"{sentence}（来源：{source}）" if source else sentence
 
 
 def reason(query, web_searcher=web_search, max_evidence=5, use_web=True, context=None):
@@ -368,7 +439,12 @@ def reason(query, web_searcher=web_search, max_evidence=5, use_web=True, context
             results = web_searcher(search_query, limit=3)
             if results:
                 trace.append(("检索", f"Web 命中 {len(results)} 条：{search_query}"))
-                evidence.extend(results)
+                evidence.extend({
+                    "title": _decode_text(item.get("title", "")),
+                    "snippet": _decode_text(item.get("snippet", "")),
+                    "url": urllib.parse.unquote(item.get("url", "")),
+                    "source": item.get("source", "web"),
+                } for item in results)
             if len(evidence) >= max_evidence * 2:
                 break
 
