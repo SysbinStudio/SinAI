@@ -12,7 +12,9 @@ from sinai_nn.chat.data import (
 )
 from sinai_nn.backend import device_name, is_gpu_available, set_device
 from sinai_nn.chat.config import get_preset, list_presets
-from sinai_nn.chat.reasoning import format_trace, is_reliable_hit, reason
+from sinai_nn.chat.reasoning import (
+    format_trace, is_reliable_hit, reason, try_calculate,
+)
 from sinai_nn.paths import project_path
 from sinai_nn.utils import set_seed
 
@@ -46,8 +48,12 @@ def command_train(args):
 
 
 def build_answer(query, model, tokenizer, retriever, temperature=0.8, seed=None, max_new=30):
-    """混合应答：先查知识库，再用生成模型接话。返回 [(来源, 内容), ...]。"""
+    """混合应答：算式直算 → 查知识库 → 生成模型接话。返回 [(来源, 内容), ...]。"""
     answer = []
+    calc_answer, expression, calc_error = try_calculate(query)
+    if expression:
+        return [("计算", calc_error or f"{expression} = {calc_answer}")]
+
     hits = retriever.retrieve(query)
     if hits and is_reliable_hit(query, hits[0][0]):
         # 高相关度命中才直接采用；低分命中交给后面的生成/推理兜底

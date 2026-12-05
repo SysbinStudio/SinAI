@@ -21,7 +21,7 @@ from sinai_nn.chat.data import (
     retrieve_chat_reply,
 )
 from sinai_nn.chat.reasoning import (
-    classify_question, format_trace, is_reliable_hit, reason,
+    classify_question, format_trace, is_reliable_hit, reason, try_calculate,
 )
 from sinai_nn.chat.train import generate
 from sinai_nn.paths import project_path
@@ -113,8 +113,13 @@ class ChatWindow:
         self.retriever = KnowledgeRetriever()
 
     def reply(self, query):
-        """混合应答：知识库 → 生成 → 语料兜底。"""
+        """混合应答：算式 → 知识库 → 生成 → 语料兜底。"""
         parts = []
+
+        # 算式直接算，不查知识库也不交给小模型拼答案
+        calc_answer, expression, calc_error = try_calculate(query)
+        if expression:
+            return [("计算", calc_error or f"{expression} = {calc_answer}")]
 
         hits = self.retriever.retrieve(query)
         if hits and is_reliable_hit(query, hits[0][0]):
@@ -288,6 +293,7 @@ class ChatWindow:
         print(f"  模型: {color(self.args.model, 'yellow')}")
         print(f"  参数: {sum(p.size for _, p, _ in self.model.parameters()):,}")
         print(f"  回复标注: {color('[知识库]', 'blue')} 有依据  "
+              f"{color('[计算]', 'blue')} 算式直算  "
               f"{color('[生成]', 'yellow')} 字符级模型  "
               f"{color('[语料]', 'green')} 兜底  "
               f"{color('[推理]', 'yellow')} 思维链+Web")

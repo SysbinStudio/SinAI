@@ -10,8 +10,9 @@ import unittest
 from sinai_nn.chat.data import common_sense_answer, is_chitchat
 from sinai_nn.chat.reasoning import (
     build_context_query, build_search_queries, classify_question,
-    extract_answer, format_trace, reason, score_evidence,
+    extract_answer, format_trace, reason, score_evidence, try_calculate,
 )
+from chat import build_answer
 from sinai_nn.chat.web import _parse_bing, web_search
 
 
@@ -164,6 +165,53 @@ class TestCommonSenseFallback(unittest.TestCase):
         self.assertEqual(answer, "人有两个耳朵。")
         self.assertTrue(any("内置常识" in detail for _, detail in trace))
         self.assertFalse(any(step == "拆解" for step, _ in trace))
+
+
+class TestDirectCalculation(unittest.TestCase):
+    def test_basic_expressions(self):
+        cases = {
+            "1+1": "2",
+            "(2+3)*4": "20",
+            "10/4": "2.5",
+            "2^10": "1024",
+            "算一下 3+5等于多少": "8",
+            "（２＋３）＊４": "20",
+            "人有几个耳朵？": None,
+            "Python 是什么": None,
+            "2026-12-05": None,
+        }
+        for query, expected in cases.items():
+            answer, expression, error = try_calculate(query)
+            if expected is None:
+                self.assertIsNone(expression, query)
+            else:
+                self.assertEqual(answer, expected, query)
+                self.assertIsNone(error, query)
+
+    def test_functions_and_constants(self):
+        self.assertEqual(try_calculate("sqrt(9)+1")[0], "4")
+        self.assertEqual(try_calculate("round(10/3, 2)")[0], "3.33")
+        self.assertEqual(try_calculate("max(1, 9) - 2")[0], "7")
+        self.assertEqual(try_calculate("pi*2")[0], "6.28318530718")
+
+    def test_invalid_expressions_are_reported(self):
+        self.assertEqual(try_calculate("1/0")[2], "除数不能为 0")
+        self.assertEqual(try_calculate("1++")[2], "算式格式不对或含有不支持的写法")
+        self.assertEqual(try_calculate("2**10000")[2], "指数太大")
+        # 非算术文本不能被当成算式，更不会执行任何代码
+        for query in ("__import__('os').system('echo hi')", "1+1; import os"):
+            self.assertEqual(try_calculate(query), (None, None, None), query)
+
+    def test_reason_and_chat_skip_web_and_model(self):
+        def forbidden(*args, **kwargs):
+            self.fail("算式命中时不应触发 Web 检索")
+
+        answer, trace = reason("1+1", web_searcher=forbidden)
+        self.assertEqual(answer, "1+1 = 2")
+        self.assertTrue(any(step == "计算" for step, _ in trace))
+        self.assertFalse(any(step == "拆解" for step, _ in trace))
+        self.assertEqual(build_answer("(2+3)*4", None, None, None),
+                         [("计算", "(2+3)*4 = 20")])
 
 
 class TestWebParsing(unittest.TestCase):
