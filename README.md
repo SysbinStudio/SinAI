@@ -55,7 +55,7 @@ python chat_window.py --temperature 0.6 --context-turns 12
 
 配置系统在 `sinai_nn/chat/config.py`，参数量公式和真实模型**严格对齐**（测试里有断言）。
 
-| 预设 | 参数量 | dtype | 训练内存 | 本机 |
+| 预设 | 参数量 | dtype | 训练内存 | 作者机器 |
 | --- | --- | --- | --- | --- |
 | tiny（旧词表 235） | 103,019 | float64 | < 0.01 GB | 预设口径 |
 | **当前 CrossWOZ 模型**（词表 2462） | **390,302** | float64 | ~0.01 GB | ✅ 实际在跑 |
@@ -69,16 +69,16 @@ python chat_window.py --temperature 0.6 --context-turns 12
 from sinai_nn.chat.config import get_preset
 c = get_preset("72b")
 print(c.summary())
-print(c.fits_in_memory())   # False —— 明确告诉你跑不动
+print(c.fits_in_memory())   # False —— 明确告诉你内存不够
 ```
 
-**「架构支持」不等于「这台机器能跑」。** 72B 配置能精确计算参数量、能生成配置、能用 `np.memmap` 分片放到磁盘（`sinai_nn/chat/sharding.py`），但要实际训练需要约 1TB 内存和多机多卡。当前机器 7.9 GB 内存，实际跑的是 39 万参数的 CrossWOZ 模型（tiny 预设是旧词表口径）。
+**「架构支持」不等于「作者机器能跑」。** 72B 配置能精确计算参数量、能生成配置、能用 `np.memmap` 分片放到磁盘（`sinai_nn/chat/sharding.py`），但要实际训练需要约 1TB 内存和多机多卡。作者机器 7.9 GB 内存，实际跑的是 39 万参数的 CrossWOZ 模型（tiny 预设是旧词表口径）。
 
 `ChatConfig` 的 `dtype` 可切 `float32` / `float64`，`CharTransformer` 会自动转换全部参数和梯度，内存直接减半。
 
 ### 实测训练速度与断点续训
 
-`chat.py train` 支持规模预设（`--preset`），预设值可被命令行参数单独覆盖，例如 `--preset balanced --layers 6`。本机（8GB / 4 核，batch=16、seq=48）实测：
+`chat.py train` 支持规模预设（`--preset`），预设值可被命令行参数单独覆盖，例如 `--preset balanced --layers 6`。作者机器（8GB / 4 核，batch=16、seq=48）实测：
 
 | 预设 | 参数量 | 训练内存 | 速度 | 500 步耗时 |
 | --- | --- | --- | --- | --- |
