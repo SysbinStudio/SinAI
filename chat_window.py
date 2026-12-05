@@ -26,6 +26,7 @@ from sinai_nn.chat.data import (
 from sinai_nn.chat.reasoning import (
     classify_question, format_trace, is_reliable_hit, reason, try_calculate,
 )
+from sinai_nn.chat.web import fetch_url
 from sinai_nn.chat.train import generate
 from sinai_nn.paths import project_path
 from sinai_nn.utils import set_seed
@@ -62,6 +63,28 @@ def log_error(where, exc):
         pass  # 日志写不进去也不能把对话弄崩
 
 
+def load_settings(path=None):
+    """读取自动推理开关；坏文件当未开启，不让窗口起不来。"""
+    path = path or project_path("data", "chat_settings.json")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+        return {"auto_reason": bool(data.get("auto_reason", False))}
+    except (OSError, ValueError, TypeError):
+        return {"auto_reason": False}
+
+
+def save_settings(auto_reason, path=None):
+    path = path or project_path("data", "chat_settings.json")
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"auto_reason": bool(auto_reason)}, handle,
+                      ensure_ascii=False, indent=2)
+    except OSError as exc:
+        log_error("save_settings", exc)
+
+
 def print_help():
     print(rule())
     print(color("命令", "bold"))
@@ -75,7 +98,8 @@ def print_help():
         ("/clear",    "清空对话历史"),
         ("/config",   "显示当前模型配置"),
         ("/reason 问题", "思维链 + Web 检索推理（显示轨迹）"),
-        ("/web on|off", "切换自动推理（知识库未命中时尝试联网）"),
+        ("/url 链接",   "读取用户给的公开网页（拒绝内网地址）"),
+        ("/web on|off", "切换自动推理（设置持久保存）"),
         ("/trace",    "查看上一轮自动推理的轨迹"),
         ("/presets",  "列出所有规模预设（含 72B）"),
         ("/reset",    "重新加载模型"),
@@ -180,7 +204,11 @@ class ChatWindow:
         self.conversation = Conversation(max_turns=args.context_turns)
         self.seed = args.seed
         self.turn = 0
-        self.auto_reason = getattr(args, "auto_reason", False)
+        self.settings_path = project_path("data", "chat_settings.json")
+        saved = load_settings(self.settings_path)
+        # 命令行显式 --auto-reason 优先；否则沿用 /web 上次保存的选择
+        self.auto_reason = (True if getattr(args, "auto_reason", False)
+                            else saved["auto_reason"])
         self.history_path = project_path("data", "chat_history.json")
         if not getattr(args, "no_history", False):
             self.load_history()
@@ -351,6 +379,7 @@ class ChatWindow:
             print(f"参数量: {sum(p.size for _, p, _ in self.model.parameters()):,}")
             print(f"词表: {self.tokenizer.vocab_size}  温度: {self.args.temperature}  "
                   f"种子: {self.seed}  上下文轮数: {self.args.context_turns}")
+            print(f"自动推理: {'开启' if self.auto_reason else '关闭'}（/web on|off 可改，持久保存）")
             print(rule())
         elif cmd == "/reason":
             question = arg.strip()
@@ -380,11 +409,30 @@ class ChatWindow:
             self.conversation.add("user", question)
             if answer:
                 self.conversation.add("assistant", answer)
+        elif cmd == "/url":
+            target = arg.strip()
+            if not target:
+                print(color("用法: /url https://example.com/article", "red"))
+                return
+            try:
+                page = fetch_url(target)
+            except ValueError as exc:
+                print(color(f"已拒绝：{exc}", "red"))
+                return
+            except Exception as exc:
+                log_error("url", exc)
+                print(color("读取失败，详情已写入 data/chat.log", "red"))
+                return
+            print(color(f"标题：{page['title'] or '（无标题）'}", "bold"))
+            print(page["text"][:800] or "（页面没有可提取的文本）")
+            self.conversation.add("user", target)
+            self.conversation.add("assistant", page["text"][:200])
         elif cmd == "/web":
             mode = arg.strip().lower()
             if mode in ("on", "off"):
                 self.auto_reason = mode == "on"
-                print(color(f"自动联网推理已{'开启' if self.auto_reason else '关闭'}", "dim"))
+                save_settings(self.auto_reason, self.settings_path)
+                print(color(f"自动联网推理已{'开启' if self.auto_reason else '关闭'}（下次启动仍生效）", "dim"))
             else:
                 print(color("用法: /web on  或  /web off", "red"))
         elif cmd == "/trace":

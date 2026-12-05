@@ -19,7 +19,7 @@ import unicodedata
 import urllib.parse
 
 from .data import KnowledgeRetriever, _bigrams, common_sense_answer, is_chitchat
-from .web import web_search
+from .web import fetch_url, web_search
 
 _STOPWORDS = (
     "请问", "一下", "帮我", "告诉", "我想", "知道", "这个", "那个",
@@ -50,6 +50,7 @@ _TRUSTED_HOSTS = (
 _LOW_TRUST_HOSTS = ("wenku.baidu.com", "csdn.net", "baijiahao.baidu.com")
 _TITLE_SUFFIX = re.compile(r"[_\-—|].*$")
 _NON_WORD = re.compile(r"[\s，,。.！!？?（）()《》「」\"'’‘:：]+")
+_URL_RE = re.compile(r"https?://[^\s<>\"'，。！？、）】》]+", re.I)
 
 
 # ---------------------------------------------------------------------------
@@ -290,8 +291,9 @@ def score_evidence(query, evidence):
     overlap = len(question_grams & snippet_grams)
     title_bonus = len(question_grams & title_grams) * 0.15
     offline_bonus = 0.45 if evidence.get("source") == "offline" else 0.0
+    user_url_bonus = 0.3 if evidence.get("source") == "url" else 0.0
     return ((overlap + title_bonus) / max(len(question_grams), 1)
-            + offline_bonus + _source_trust(evidence.get("url", "")))
+            + offline_bonus + user_url_bonus + _source_trust(evidence.get("url", "")))
 
 
 def _split_sentences(text):
@@ -371,12 +373,13 @@ def extract_answer(query, evidence):
     return f"{sentence}（来源：{source}）" if source else sentence
 
 
-def reason(query, web_searcher=web_search, max_evidence=5, use_web=True, context=None):
+def reason(query, web_searcher=web_search, max_evidence=5, use_web=True,
+           context=None, url_fetcher=fetch_url):
     """执行思维链，返回 ``(answer, trace)``。
 
     ``trace`` 是 ``[("步骤名", "说明"), ...]``，便于窗口里逐行展示。
-    ``web_searcher`` 可注入，便于测试时离线替身；``context`` 是最近对话文本，
-    用于把「它多少钱」这类承接句补成可检索的问题。
+    ``web_searcher`` / ``url_fetcher`` 可注入，便于测试时离线替身；``context``
+    是最近对话文本，用于把「它多少钱」这类承接句补成可检索的问题。
     """
     query = (query or "").strip()
     trace = []
@@ -410,17 +413,41 @@ def reason(query, web_searcher=web_search, max_evidence=5, use_web=True, context
     else:
         trace.append(("理解", f"问题类型：{question_type}"))
 
+    # 用户给的 URL：先按安全规则读取，作为高权重证据。URL 本身不当检索词。
+    evidence = []
+    url_match = _URL_RE.search(query)
+    if url_match and url_fetcher is not None:
+        target = url_match.group(0)
+        try:
+            page = url_fetcher(target)
+        except ValueError as exc:
+            trace.append(("理解", f"用户 URL 被拒绝：{exc}"))
+            return "", trace
+        except Exception as exc:
+            trace.append(("理解", f"用户 URL 读取失败：{type(exc).__name__}"))
+            return "", trace
+        trace.append(("检索", f"用户 URL 已读取：{page['title'] or '（无标题）'}"))
+        evidence.append({"title": page["title"] or "用户提供的网页",
+                         "snippet": page["text"], "url": page["url"],
+                         "source": "url"})
+        search_query_base = _URL_RE.sub(" ", effective_query).strip() or effective_query
+        if not search_query_base:
+            summary = page["text"][:600] or page["title"]
+            trace.append(("综合", f"引用 {page['title'] or '用户提供的网页'}"))
+            return summary, trace
+    else:
+        search_query_base = effective_query
+
     # 2. 拆解检索词
-    queries = build_search_queries(effective_query, question_type)
+    queries = build_search_queries(search_query_base, question_type)
     trace.append(("拆解", "检索词：" + " / ".join(queries)))
 
     # 3. 检索证据（先离线知识库，再 Web）
-    evidence = []
-    offline = KnowledgeRetriever().retrieve(effective_query, top_k=2)
+    offline = KnowledgeRetriever().retrieve(search_query_base, top_k=2)
     accepted = 0
     # 用去掉疑问词后的实质词做门槛，避免「是什么」这类通用词蹭到
     # CrossWOZ 的酒店/餐厅条目（如「量子计算是什么」→「高档型酒店」）。
-    keywords = queries[1] if len(queries) > 1 else effective_query
+    keywords = queries[1] if len(queries) > 1 else search_query_base
     key_grams = _bigrams(keywords)
     for _, question, answer in offline:
         hit = key_grams & (_bigrams(question) | _bigrams(answer))
@@ -453,7 +480,7 @@ def reason(query, web_searcher=web_search, max_evidence=5, use_web=True, context
         return "", trace
 
     # 4. 筛选与证据打分
-    scored = [(score_evidence(effective_query, item), item) for item in evidence]
+    scored = [(score_evidence(search_query_base, item), item) for item in evidence]
     scored = [(score, item) for score, item in scored if score > 0.01]
     scored.sort(key=lambda pair: pair[0], reverse=True)
     top = [item for _, item in scored[:max_evidence]]
@@ -461,10 +488,10 @@ def reason(query, web_searcher=web_search, max_evidence=5, use_web=True, context
         trace.append(("筛选", "证据相关度太低，放弃作答"))
         return "", trace
     # 整句只命中同名网页标题（如「星际穿越」→ 百科词条）不算回答；
-    # 离线知识库的「标题」就是问题本身，不能按这条规则误杀。
+    # 离线知识库的「标题」就是问题本身，用户给的网页同理，不能误杀。
     query_key = _title_key(query)
     title_echoes = [item for item in top
-                    if item.get("source") != "offline"
+                    if item.get("source") not in ("offline", "url")
                     and _title_key(item.get("title", "")) == query_key]
     if query_key and question_type == "开放" and title_echoes and len(title_echoes) == len(top):
         trace.append(("筛选", "只命中同名标题，不像真实问题，放弃作答"))
@@ -472,7 +499,7 @@ def reason(query, web_searcher=web_search, max_evidence=5, use_web=True, context
     trace.append(("筛选", f"保留 {len(top)} 条，最高相关度 {scored[0][0]:.2f}"))
 
     # 5. 综合作答
-    answer = extract_answer(effective_query, top)
+    answer = extract_answer(search_query_base, top)
     if not answer:
         trace.append(("综合", "证据里没有能直接回答的句子"))
         return "", trace

@@ -9,9 +9,11 @@
 """
 
 import html as html_module
+import ipaddress
 import json
 import os
 import re
+import socket
 import time
 import urllib.parse
 import urllib.request
@@ -24,6 +26,14 @@ USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) SinAI-Research/0.2"
 _TITLE_RE = re.compile(r'<h2[^>]*>.*?<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>', re.S)
 _SNIPPET_RE = re.compile(r'<p[^>]*>(.*?)</p>', re.S)
 _TAG_RE = re.compile(r"<[^>]+>")
+
+# 用户给 URL 时的安全边界
+_BLOCKED_HOSTNAMES = {"localhost", "localhost.localdomain"}
+_MAX_REDIRECTS = 5
+_MAX_URL_BYTES = 200_000
+_PAGE_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.S | re.I)
+_SCRIPT_STYLE_RE = re.compile(r"<(script|style|noscript)\b[^>]*>.*?</\1>", re.S | re.I)
+_BLOCK_TAG_RE = re.compile(r"</?(p|div|br|h[1-6]|li|tr|section|article)\b[^>]*>", re.I)
 
 
 def _clean(fragment):
@@ -118,6 +128,117 @@ def web_search(query, limit=5, timeout=8, max_age=3600, force_direct=False):
     if last_error:
         print(f"[web] 检索不可用，已降级：{last_error}")
     return []
+
+
+# ---------------------------------------------------------------------------
+# 用户提供的 URL：严格只允许 http/https 公网地址
+# ---------------------------------------------------------------------------
+
+def _is_forbidden_ip(address):
+    """回环/内网/链路本地/保留地址一律拒绝。"""
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return True
+    return (ip.is_private or ip.is_loopback or ip.is_link_local
+            or ip.is_multicast or ip.is_reserved or ip.is_unspecified)
+
+
+def validate_url(url):
+    """校验用户 URL，返回规范化原文；不安全则抛 ValueError。
+
+    域名会先解析再逐个 IP 检查，挡掉「域名解析到 127.0.0.1」这类绕过。
+    重定向也走同一套校验（见 _SafeRedirectHandler）。
+    """
+    raw = (url or "").strip()
+    parsed = urllib.parse.urlparse(raw)
+    if parsed.scheme.lower() not in ("http", "https"):
+        raise ValueError("只允许 http / https 链接")
+    if not parsed.netloc or parsed.username or parsed.password:
+        raise ValueError("链接格式不对，或不允许带账号密码")
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if not host:
+        raise ValueError("链接缺少主机名")
+    if host in _BLOCKED_HOSTNAMES or host.endswith((".localhost", ".local", ".internal")):
+        raise ValueError("不允许访问本机或内网地址")
+
+    try:
+        literal = ipaddress.ip_address(host)
+    except ValueError:
+        port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+        try:
+            infos = socket.getaddrinfo(host, port)
+        except socket.gaierror as exc:
+            raise ValueError("域名解析失败") from exc
+        if not infos:
+            raise ValueError("域名解析失败")
+        if any(_is_forbidden_ip(info[4][0]) for info in infos):
+            raise ValueError("域名解析到内网地址，已拒绝")
+    else:
+        if _is_forbidden_ip(literal):
+            raise ValueError("不允许访问内网 IP")
+    return urllib.parse.urlunparse(parsed)
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """每一跳重定向都重新做安全校验，并限制跳数。"""
+
+    def __init__(self):
+        self.count = 0
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        validate_url(newurl)
+        self.count += 1
+        if self.count > _MAX_REDIRECTS:
+            raise ValueError("重定向次数过多")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _safe_openers(force_direct=False):
+    system = urllib.request.build_opener(_SafeRedirectHandler())
+    direct = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), _SafeRedirectHandler())
+    return [direct] if force_direct else [system, direct]
+
+
+def html_to_text(page, max_chars=4000):
+    """从 HTML 里抽标题和正文；去掉 script/style，保留段落换行。"""
+    match = _PAGE_TITLE_RE.search(page or "")
+    title = _clean(match.group(1)) if match else ""
+    body = _SCRIPT_STYLE_RE.sub(" ", page or "")
+    body = _PAGE_TITLE_RE.sub(" ", body)
+    body = _BLOCK_TAG_RE.sub("\n", body)
+    lines = [re.sub(r"\s+", " ", line).strip()
+             for line in html_module.unescape(_TAG_RE.sub(" ", body)).splitlines()]
+    return title, "\n".join(line for line in lines if line)[:max_chars]
+
+
+def fetch_url(url, max_bytes=_MAX_URL_BYTES, max_chars=4000,
+              timeout=8, force_direct=False):
+    """读取用户给的公开网页，返回 ``{"url", "title", "text"}``。
+
+    只接受 http/https 公网地址；重定向、响应大小都有上限。安全校验失败
+    抛 ValueError，网络失败也统一抛 ValueError，方便调用方给出中文提示。
+    """
+    target = validate_url(url)
+    last_error = None
+    for opener in _safe_openers(force_direct):
+        try:
+            request = urllib.request.Request(target, headers={"User-Agent": USER_AGENT})
+            with opener.open(request, timeout=timeout) as response:
+                validate_url(response.geturl())
+                charset = response.headers.get_content_charset() or "utf-8"
+                data = response.read(max_bytes + 1)
+                if len(data) > max_bytes:
+                    raise ValueError("页面太大，已停止读取")
+                page = data.decode(charset, "ignore")
+            title, text = html_to_text(page, max_chars)
+            return {"url": target, "title": title, "text": text}
+        except ValueError:
+            raise
+        except Exception as exc:  # 网络失败统一转成可展示的中文错误
+            last_error = f"{type(exc).__name__}: {exc}"
+    raise ValueError(f"无法读取该链接：{last_error}")
 
 
 if __name__ == "__main__":

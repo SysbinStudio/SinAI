@@ -7,7 +7,7 @@
 
 不依赖 PyTorch / TensorFlow / JAX / autograd，连反向传播、注意力、损失函数、优化器都是手写的，只用到 NumPy 的矩阵乘法和随机数。
 
-当前版本：`0.1.0`。另有 **CE 社区版**（分支 `ce-community`，版本 `0.2.0-ce`）：不内置词表，词表与语料扩展交给社区贡献，详见该分支的 `CONTRIBUTING.md`。
+当前版本：`0.1.0`。另有 **CE 社区版**（分支 `ce-community`，版本 `0.2.0-ce`）：不内置词表，词表与语料扩展交给社区贡献，详见该分支的 `CONTRIBUTING.md`。想参与开发？看 [贡献指南](CONTRIBUTING.md)（通用功能提给 `main`，词表/社区覆盖提给 `ce-community`）。
 
 ---
 
@@ -249,15 +249,23 @@ python chat.py reason "Python 是什么" --show-trace   # 带完整轨迹
 python chat.py reason "用了什么框架" --no-web        # 只用离线知识库
 ```
 
-对话窗口里：`/reason 问题` 临时推理一次并显示轨迹；`/web on` / `/web off` 切换自动推理（默认关，知识库和语料都没接住时才联网）；`/trace` 看上一轮轨迹。
+对话窗口里：`/reason 问题` 临时推理一次并显示轨迹；`/web on` / `/web off` 切换自动推理（设置写入 `data/chat_settings.json`，下次启动仍生效；命令行 `--auto-reason` 可临时强制开启）；`/trace` 看上一轮轨迹。
 
 ### 算式直接计算
 
 输入 `1+1`、`(2+3)*4`、`sqrt(9)+1` 这类算式会直接算出结果，标注 `[计算]`，不查知识库、不走 Web，也不交给小模型。支持 `+ - * / // % **`、括号、小数、`pi/e` 和 `sqrt/abs/round/min/max` 等常见函数；「算一下 3+5 等于多少」和全角符号也能识别。用 AST 白名单解析，不执行任意代码；除数为 0、指数或结果过大会给出明确提示。
 
+### 读取用户给的 URL
+
+对话窗口用 `/url https://example.com/article` 读取公开网页；在 `/reason` 或自动推理里贴 URL，也会把它作为高权重证据，轨迹会写「用户 URL 已读取」。
+
+安全边界：**只允许 `http` / `https`**，拒绝 `file://`、`ftp://`、`javascript:` 等协议；拒绝 `127.0.0.1`、`10.x.x.x`、`192.168.x.x`、`172.16~31.x.x`、`169.254.x.x`、`::1` 等本机/内网/链路本地地址，域名会先解析再逐个 IP 检查（防「域名指向内网」）；不允许 URL 里带账号密码；重定向逐跳复检、最多 5 跳；响应最多 200 KB，8 秒超时。页面只抽标题和正文文本，不执行任何脚本。
+
+> 注意：这是应用层的 SSRF 防护。校验通过后到实际连接之间仍有极小的 DNS 重绑定窗口；要彻底消除需要把连接固定到已校验 IP，当前纯标准库实现没做到这一步。
+
 实现：
 
-- `sinai_nn/chat/web.py`：纯标准库，urllib 抓公开 Bing 结果页，正则提取标题/摘要/链接；1 小时磁盘缓存、代理失败自动直连、异常静默降级，不引入新依赖。
+- `sinai_nn/chat/web.py`：纯标准库，urllib 抓公开 Bing 结果页，正则提取标题/摘要/链接；1 小时磁盘缓存、代理失败自动直连、异常静默降级。另有 `fetch_url()` 读取用户 URL，带协议/内网/重定向/大小限制，不引入新依赖。
 - `sinai_nn/chat/reasoning.py`：问题分类、检索词改写、bigram 证据打分、答案句抽取；离线知识库答案优先且直接采用。
 - `sinai_nn/chat/data.py` 里有极小的内置常识兜底表（如「人有几个耳朵」→「人有两个耳朵。」）。命中时推理轨迹会标注「内置常识」，不伪装成 Web 证据；没收录的常识问法仍可能答不出。
 
@@ -323,6 +331,7 @@ SinAI/
 ├── chat_window.py               # 命令行对话窗口（多轮上下文 + 命令）
 ├── prepare_crosswoz.py          # CrossWOZ 原始数据 → 对话语料/知识库
 ├── README.md
+├── CONTRIBUTING.md              # 贡献指南：分支分工、测试与 PR 规范
 ├── MODEL_CARD.md                # 模型卡：能力边界与局限
 ├── CHANGELOG.md                 # 更新记录
 ├── start_chat.bat               # Windows 一键启动对话窗口

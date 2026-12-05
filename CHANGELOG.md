@@ -9,8 +9,10 @@
 - 对话上下文从 8 轮扩到 20 轮；旧对话压成摘要而不是丢弃，新增 `/compact`、`/context`、`/save`、`/load`。
 - 对话历史存到 `data/chat_history.json`，启动时自动恢复；异常写入 `data/chat.log`。
 - 检索词同义扩展（如「怎么」→「方法 步骤」）和来源可信度排序（百科/官方加权，文库/营销降权）。
+- `/url` 读取用户给的公开网页；推理模式遇到 URL 会作为高权重证据。仅允许 http/https，拒绝内网 IP、域名解析到内网、重定向绕过与超大响应。
+- `/web on|off` 持久保存到 `data/chat_settings.json`，下次启动自动恢复；`--auto-reason` 可临时强制开启。
 - Windows 一键启动脚本 `start_chat.bat`。
-- GitHub Actions 自动跑单元测试，新增 `MODEL_CARD.md`。
+- GitHub Actions 自动跑单元测试，新增 `MODEL_CARD.md`、`CONTRIBUTING.md`（main 标准版通用贡献指南）。
 
 ### Changed
 - Web 来源不再打印原始百分号 URL，改为解码后的「域名 + 路径尾部」。
