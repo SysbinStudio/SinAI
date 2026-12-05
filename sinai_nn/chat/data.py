@@ -13,9 +13,9 @@ import os
 
 import numpy as np
 
-PAD, BOS, EOS = 0, 1, 2
+from ..paths import PROJECT_ROOT as _PROJECT_ROOT
 
-_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+PAD, BOS, EOS = 0, 1, 2
 _CROSSWOZ_CORPUS_PATH = os.path.join(_PROJECT_ROOT, "data", "crosswoz", "crosswoz_corpus.txt")
 _CROSSWOZ_KNOWLEDGE_PATH = os.path.join(_PROJECT_ROOT, "data", "crosswoz", "crosswoz_knowledge.json")
 
@@ -226,3 +226,41 @@ def retrieve_chat_reply(query, threshold=0.12):
             return None
         return candidate
     return None
+
+
+# 纯拉丁字母输入对这个中文字符级模型属于分布外：词表里虽然有少量英文字母，
+# 但模型只学过中文任务型对话，会把 hello 这类输入接成酒店/餐厅名碎片。
+SIMPLE_GREETINGS = {
+    "hello": "你好呀有什么可以帮你的吗",
+    "hi": "你好呀有什么可以帮你的吗",
+    "hey": "你好呀有什么可以帮你的吗",
+    "hello there": "你好呀有什么可以帮你的吗",
+    "good morning": "早上好今天过得怎么样",
+    "good night": "再见下次聊",
+    "thanks": "不客气有问题再来问我",
+    "thank you": "不客气有问题再来问我",
+    "bye": "再见下次聊",
+    "goodbye": "再见下次聊",
+}
+
+CJK_RANGE = ("\u4e00", "\u9fff")
+
+
+def greeting_reply(query):
+    """常见英文寒暄直接给中文对应句，不让分布外输入交给生成模型。"""
+    key = (query or "").strip().lower().rstrip("!！.。?？~～ ")
+    return SIMPLE_GREETINGS.get(key)
+
+
+def is_latin_heavy(text, min_letters=2, ratio=0.6):
+    """输入是否以拉丁字母为主（且不含中文）。
+
+    中文字符级模型对纯英文输入没有可靠的生成能力：英文字母虽然在小词表里，
+    但模型只学过中文任务型对话，会拼出无意义的场所名。含中文的输入不拦，
+    例如「Python 是什么」仍走正常的知识库/生成流程。
+    """
+    text = (text or "").strip()
+    letters = [ch for ch in text if ch.isascii() and ch.isalpha()]
+    has_cjk = any(CJK_RANGE[0] <= ch <= CJK_RANGE[1] for ch in text)
+    return (len(letters) >= min_letters and not has_cjk
+            and len(letters) / max(len(text), 1) >= ratio)

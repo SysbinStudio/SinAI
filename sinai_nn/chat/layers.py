@@ -5,6 +5,7 @@
 
 import numpy as np
 
+from ..backend import xp, asarray
 from ..core import Layer, Linear, Module, ReLU, Sequential
 
 
@@ -13,16 +14,17 @@ class Embedding(Layer):
 
     def __init__(self, vocab_size, dim):
         super().__init__()
-        self.params["E"] = np.random.randn(int(vocab_size), int(dim)) * 0.02
-        self.grads = {name: np.zeros_like(value) for name, value in self.params.items()}
+        self.params["E"] = asarray(np.random.randn(int(vocab_size), int(dim)) * 0.02)
+        self.grads = {name: xp.zeros_like(value) for name, value in self.params.items()}
 
     def forward(self, ids):
-        self._ids = np.asarray(ids, dtype=np.int64)
+        self._ids = asarray(ids, dtype=np.int64)
         return self.params["E"][self._ids]
 
     def backward(self, dout):
         rows = self._ids.ravel()
-        np.add.at(self.grads["E"], rows, np.asarray(dout).reshape(-1, self.params["E"].shape[1]))
+        xp.add.at(self.grads["E"], rows,
+                  asarray(dout).reshape(-1, self.params["E"].shape[1]))
         return None  # 输入是 id，不需要往上传梯度
 
 
@@ -32,20 +34,20 @@ class LayerNorm(Layer):
     def __init__(self, dim, eps=1e-5):
         super().__init__()
         self.eps = float(eps)
-        self.params["gamma"] = np.ones(int(dim), dtype=np.float64)
-        self.params["beta"] = np.zeros(int(dim), dtype=np.float64)
-        self.grads = {name: np.zeros_like(value) for name, value in self.params.items()}
+        self.params["gamma"] = asarray(np.ones(int(dim), dtype=np.float64))
+        self.params["beta"] = asarray(np.zeros(int(dim), dtype=np.float64))
+        self.grads = {name: xp.zeros_like(value) for name, value in self.params.items()}
 
     def forward(self, x):
-        x = np.asarray(x, dtype=np.float64)
+        x = asarray(x, dtype=np.float64)
         self._mu = x.mean(axis=-1, keepdims=True)
         self._var = x.var(axis=-1, keepdims=True)
-        self._inv = 1.0 / np.sqrt(self._var + self.eps)
+        self._inv = 1.0 / xp.sqrt(self._var + self.eps)
         self._xhat = (x - self._mu) * self._inv
         return self.params["gamma"] * self._xhat + self.params["beta"]
 
     def backward(self, dout):
-        dout = np.asarray(dout, dtype=np.float64)
+        dout = asarray(dout, dtype=np.float64)
         axes = tuple(range(dout.ndim - 1))
         self.grads["beta"] += dout.sum(axis=axes)
         self.grads["gamma"] += (dout * self._xhat).sum(axis=axes)
@@ -56,9 +58,9 @@ class LayerNorm(Layer):
 
 
 def _softmax_last(x):
-    shifted = x - np.max(x, axis=-1, keepdims=True)
-    exp = np.exp(shifted)
-    return exp / np.sum(exp, axis=-1, keepdims=True)
+    shifted = x - xp.max(x, axis=-1, keepdims=True)
+    exp = xp.exp(shifted)
+    return exp / xp.sum(exp, axis=-1, keepdims=True)
 
 
 class MultiHeadAttention(Layer):
@@ -72,8 +74,9 @@ class MultiHeadAttention(Layer):
         self.n_heads = int(n_heads)
         self.d_head = self.dim // self.n_heads
         for name in ("Wq", "Wk", "Wv", "Wo"):
-            self.params[name] = np.random.randn(self.dim, self.dim) * np.sqrt(2.0 / self.dim)
-        self.grads = {name: np.zeros_like(value) for name, value in self.params.items()}
+            self.params[name] = asarray(
+                np.random.randn(self.dim, self.dim) * np.sqrt(2.0 / self.dim))
+        self.grads = {name: xp.zeros_like(value) for name, value in self.params.items()}
 
     def _split(self, value):
         n, t, _ = value.shape
@@ -84,7 +87,7 @@ class MultiHeadAttention(Layer):
         return value.transpose(0, 2, 1, 3).reshape(n, t, self.dim)
 
     def forward(self, x, causal=True):
-        x = np.asarray(x, dtype=np.float64)
+        x = asarray(x, dtype=np.float64)
         n, t, _ = x.shape
         self._x = x
         self._causal = causal
@@ -95,15 +98,15 @@ class MultiHeadAttention(Layer):
 
         scores = (q @ k.transpose(0, 1, 3, 2)) / np.sqrt(self.d_head)
         if causal:
-            mask = np.triu(np.ones((t, t), dtype=bool), k=1)
-            scores = np.where(mask[None, None, :, :], -1e9, scores)
+            mask = xp.triu(xp.ones((t, t), dtype=bool), k=1)
+            scores = xp.where(mask[None, None, :, :], -1e9, scores)
         self._probs = _softmax_last(scores)
         context = self._merge(self._probs @ v)
         self._context = context
         return context @ self.params["Wo"]
 
     def backward(self, dout):
-        dout = np.asarray(dout, dtype=np.float64)
+        dout = asarray(dout, dtype=np.float64)
         n, t, _ = self._x.shape
         scale = np.sqrt(self.d_head)
 
@@ -113,7 +116,7 @@ class MultiHeadAttention(Layer):
 
         dv = self._probs.transpose(0, 1, 3, 2) @ dattn
         dprobs = dattn @ self._v.transpose(0, 1, 3, 2)
-        dscores = self._probs * (dprobs - np.sum(dprobs * self._probs, axis=-1, keepdims=True))
+        dscores = self._probs * (dprobs - xp.sum(dprobs * self._probs, axis=-1, keepdims=True))
 
         dq = (dscores @ self._k) / scale
         dk = (dscores.transpose(0, 1, 3, 2) @ self._q) / scale

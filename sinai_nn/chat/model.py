@@ -2,6 +2,7 @@
 
 import numpy as np
 
+from ..backend import xp, asarray
 from ..core import Linear, Module
 from .layers import Embedding, LayerNorm, TransformerBlock
 from ..core import softmax
@@ -33,7 +34,7 @@ class CharTransformer(Module):
         for module in self._all_param_modules():
             for key in list(module.params):
                 module.params[key] = module.params[key].astype(np.float32)
-                module.grads[key] = np.zeros_like(module.params[key])
+                module.grads[key] = xp.zeros_like(module.params[key])
         self.dtype = np.dtype("float32")
 
     def _all_param_modules(self):
@@ -44,11 +45,11 @@ class CharTransformer(Module):
         return modules
 
     def forward(self, ids):
-        ids = np.asarray(ids, dtype=np.int64)
+        ids = asarray(ids, dtype=np.int64)
         t = ids.shape[1]
         if t > self.max_seq:
             raise ValueError(f"序列长度 {t} 超过 max_seq={self.max_seq}")
-        positions = np.broadcast_to(np.arange(t)[None, :], ids.shape)
+        positions = xp.broadcast_to(xp.arange(t)[None, :], ids.shape)
         x = self.token_embed.forward(ids) + self.pos_embed.forward(positions)
         for block in self.blocks:
             x = block.forward(x)
@@ -67,9 +68,9 @@ class CharTransformer(Module):
         """给定上下文，返回下一个字符的概率分布。"""
         logits = self.forward(ids)[0, -1]
         logits = logits / max(float(temperature), 1e-6)
-        logits -= np.max(logits)
-        exp = np.exp(logits)
-        return exp / np.sum(exp)
+        logits -= xp.max(logits)
+        exp = xp.exp(logits)
+        return exp / xp.sum(exp)
 
     def describe(self):
         n_params = sum(param.size for _, param, _ in self.parameters())

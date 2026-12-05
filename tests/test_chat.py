@@ -11,10 +11,12 @@ from sinai_nn.chat import (
     LayerNorm, MultiHeadAttention, TransformerBlock,
     generate, load_chat_model, save_chat_model, train_chat_model,
 )
-from sinai_nn.chat.data import CORPUS
+from sinai_nn.chat.data import CORPUS, greeting_reply, is_latin_heavy
 from sinai_nn.chat.layers import Embedding
+from sinai_nn.chat.train import acceptable_generation
 from sinai_nn.losses import MSELoss
 from sinai_nn.utils import set_seed
+from chat import build_answer
 
 
 def finite_diff(param, loss_fn, index, eps=1e-6):
@@ -124,6 +126,34 @@ class TestChatEndToEnd(unittest.TestCase):
         for (_, a, _), (_, b, _) in zip(model.parameters(), loaded.parameters()):
             self.assertTrue(np.allclose(a, b))
         os.remove(path)
+
+
+class TestOutOfDistributionInput(unittest.TestCase):
+    """英文输入不应触发中文字符级模型的乱码生成。"""
+
+    def test_english_greeting(self):
+        self.assertEqual(greeting_reply("hello"), "你好呀有什么可以帮你的吗")
+        self.assertEqual(greeting_reply("Hi!"), "你好呀有什么可以帮你的吗")
+        self.assertIsNone(greeting_reply("你好"))
+
+    def test_latin_heavy_detection(self):
+        self.assertTrue(is_latin_heavy("hello"))
+        self.assertTrue(is_latin_heavy("hello world"))
+        self.assertFalse(is_latin_heavy("你好"))
+        # 含中文时仍走正常流程，例如「Python 是什么」
+        self.assertFalse(is_latin_heavy("Python 是什么"))
+
+    def test_location_template_filter(self):
+        self.assertFalse(acceptable_generation("哺(m店)、水库村店)，周边没关村", query="hello"))
+        self.assertTrue(acceptable_generation("推荐附近的烤鸭店", query="附近有什么吃的"))
+
+    def test_build_answer_skips_generation_for_english(self):
+        class EmptyRetriever:
+            def retrieve(self, query):
+                return []
+
+        parts = build_answer("hello", None, None, EmptyRetriever())
+        self.assertEqual(parts, [("语料", "你好呀有什么可以帮你的吗")])
 
 
 if __name__ == "__main__":

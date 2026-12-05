@@ -76,6 +76,43 @@ print(c.fits_in_memory())   # False —— 明确告诉你跑不动
 
 `ChatConfig` 的 `dtype` 可切 `float32` / `float64`，`CharTransformer` 会自动转换全部参数和梯度，内存直接减半。
 
+### 实测训练速度与断点续训
+
+`chat.py train` 支持规模预设（`--preset`），预设值可被命令行参数单独覆盖，例如 `--preset balanced --layers 6`。本机（8GB / 4 核，batch=16、seq=48）实测：
+
+| 预设 | 参数量 | 训练内存 | 速度 | 500 步耗时 |
+| --- | --- | --- | --- | --- |
+| tiny | 39 万 | <0.01 GB | 0.01s/步 | 秒级 |
+| balanced | **2778 万** | 0.41 GB | 7.0s/步（单核约 12.5s） | 约 58 分钟 |
+| medium | 1.1 亿 | 1.65 GB | 15.8s/步 | 5+ 小时 |
+
+单核心训练（风扇友好）：命令前加 `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1`。
+
+长训练默认每 25 步存断点，中断后可接着跑：
+
+```bash
+python chat.py train --preset balanced --steps 500 \
+  --resume checkpoints/chat.resume.npz \
+  --output checkpoints/chat_balanced.npz
+```
+
+**随时按 `Ctrl+C` 安全停止**：程序捕获信号，把最新一步存成断点再退出。强杀进程则最多丢到上一个存档点。断点含模型参数、Adam 一阶/二阶矩、RNG 状态和步数，恢复后学习率按**新的总步数**重算余弦曲线。`--save-every` 可调间隔，设 0 关闭。
+
+### 可选 GPU 加速（CuPy）
+
+默认始终是**纯 NumPy**。额外提供**可选、显式开启**的 CuPy 后端：只把数组运算从 `numpy` 换成一一对应的 `cupy`，反向传播代码不改，不引入任何深度学习框架。
+
+```bash
+pip install cupy-cuda12x          # 按你的 CUDA 版本选包
+python chat.py train --preset balanced --device gpu
+python chat_window.py --device gpu
+```
+
+- 不装 CuPy、或不加 `--device gpu` 时行为与纯 NumPy 完全一致；装了也不会自动切 GPU。
+- 没装却强开 GPU 会给清晰报错并退出。用 `python -c "from sinai_nn.backend import is_gpu_available, device_name; print(is_gpu_available(), device_name())"` 查询。
+- 保存断点/权重时参数自动拿回 CPU，`.npz` 跨设备通用。
+- **诚实说明**：作者机器无显卡，GPU 路径尚未在真卡上实测，仅用模拟测试覆盖转换点；有卡的贡献者请帮忙实测抓 bug。
+
 ---
 
 ## 一、多任务网络
@@ -198,6 +235,36 @@ print(c.fits_in_memory())   # False —— 明确告诉你跑不动
 - 39 万参数的字符模型生成仍会从句子中间截出片段（比如「的。那没有啊？」），所以质量门槛很严：以虚词开头、重复拼贴、带模板痕迹的生成一律丢弃，改走检索兜底。实测大多数回复来自 `[知识库]` 或 `[语料]`，`[生成]` 很少出现——这是刻意的取舍，宁可少说也别胡说。
 - `[知识库]` 的答案是检索出来的，不是模型"想"出来的——好处是不会胡编事实；内置项目知识优先于 CrossWOZ 条目。
 - 这离 ChatGPT 那种助手差得远。要更远，需要开放域对话语料、更大的模型和算力；但这里的层、注意力、损失、优化器、训练循环都是可复用的地基。
+- 纯英文输入不再交给生成模型：词表里虽有英文字母，但模型只学过中文任务型对话，`hello` 会被接成酒店/餐厅名碎片。现在常见英文寒暄直接回中文，其余英文输入给出能力提示；含中文的混合输入（如「Python 是什么」）仍走正常流程。
+
+### 思维链 + Web 检索推理
+
+小模型本身不会推理，所以这里用的是**显式流程**：理解问题 → 拆检索词 → 查离线知识库和网页 → 按相关度筛证据 → 从证据里抽答案。每一步都会打印出来，可以检查它是不是在瞎猜。
+
+```bash
+python chat.py reason "Python 是什么" --show-trace   # 带完整轨迹
+python chat.py reason "用了什么框架" --no-web        # 只用离线知识库
+```
+
+对话窗口里：`/reason 问题` 临时推理一次并显示轨迹；`/web on` / `/web off` 切换自动推理（默认关，知识库和语料都没接住时才联网）；`/trace` 看上一轮轨迹。
+
+实现：
+
+- `sinai_nn/chat/web.py`：纯标准库，urllib 抓公开 Bing 结果页，正则提取标题/摘要/链接；1 小时磁盘缓存、代理失败自动直连、异常静默降级，不引入新依赖。
+- `sinai_nn/chat/reasoning.py`：问题分类、检索词改写、bigram 证据打分、答案句抽取；离线知识库答案优先且直接采用。
+
+**关于 Web 检索的抓取方式**：没有 API key，做法是请求一次公开 Bing 搜索页并解析 HTML。它不是通常意义的爬虫——**不翻页、不递归跟进链接、不批量扫站**；只在用户主动问事实类问题、离线知识库没接住时触发一次，结果缓存 1 小时进一步减少请求；只取搜索引擎公开展示的内容，不涉及登录或权限绕过；User-Agent 明确标注 `SinAI-Research/0.2`，不伪装浏览器。
+
+已知局限：
+
+- **依赖页面结构**：Bing 改版或反爬会让正则解析失败，此时静默返回空并降级到离线知识库，不会崩，但答案质量会退回领域条目。
+- **没有语义理解**：只是把问题（或简单改写的检索词）丢给 Bing，再用 bigram 重叠度挑句子。「量子计算是什么」可能搜到讲「量子」的文章——字面像，但不精确。
+- **来源未必可靠**：只保证附上链接，不保证网页内容正确或不过时，请自行核对。
+- **缓存 1 小时**：期间网页更新不会反映；想立刻刷新就删 `data/web_cache/` 下对应文件。
+
+想去掉「爬 HTML」可改用官方搜索 API（Bing Web Search / Brave Search 等），但需要 API key，会破坏「只装 numpy、零配置就能跑」的初衷。这个取舍目前选了后者。
+
+**边界**：这是流程上的推理，不是模型真的「想明白了」。答案质量取决于检索结果；每条 Web 答案都附来源链接，请自行核对。多跳问题（需要跨多条证据推导）目前拆不动。缓存写在 `data/web_cache/`（已加入 `.gitignore`）。
 
 ---
 
@@ -265,19 +332,53 @@ SinAI/
 │   ├── data.py                  # 合成数据 + DataLoader
 │   ├── trainer.py               # 多任务训练循环 + 梯度累积 + 指标
 │   ├── utils.py                 # 随机种子 / 权重保存加载
+│   ├── paths.py                 # 项目根路径解析（任意工作目录可用）
+│   ├── backend.py               # 可选 CuPy 后端代理（默认 NumPy）
 │   └── chat/
 │       ├── config.py            # ChatConfig / 预设规模 / 参数量计算 / 内存预检
 │       ├── sharding.py          # np.memmap 磁盘分片存储
 │       ├── layers.py            # Embedding / LayerNorm / 多头注意力 / TransformerBlock
 │       ├── model.py             # CharTransformer（支持 float32）
 │       ├── data.py              # 语料 / 分词器 / 知识库 / 检索器
-│       └── train.py             # 训练、自回归生成、权重持久化
+│       ├── train.py             # 训练、自回归生成、断点续训、权重持久化
+│       ├── web.py               # 轻量 Web 检索（纯标准库 + 缓存）
+│       └── reasoning.py         # 思维链：问题分类 / 证据打分 / 答案抽取
+├── docs/
+│   └── index.php                # 单文件文档系统（外部 JSON 配置）
 └── tests/
     ├── test_sinai_nn.py         # 多任务网络测试
     ├── test_chat.py             # Transformer 梯度校验与对话冒烟测试
     ├── test_scale.py            # 规模配置、分片、窗口逻辑测试
-    └── test_crosswoz.py         # CrossWOZ 语料转换与接入测试
+    ├── test_crosswoz.py         # CrossWOZ 语料转换与接入测试
+    ├── test_paths.py            # 任意工作目录启动
+    ├── test_reasoning.py        # 推理链（假搜索器，不依赖外网）
+    ├── test_resume.py           # 断点续训与优雅停止
+    └── test_backend.py          # CuPy 后端路由（假 GPU 模拟）
 ```
+
+---
+
+## 文档系统（单文件 PHP + 外部 JSON）
+
+`docs/index.php` 是自带后台的中文文档站：Markdown 渲染、代码高亮、目录树、标签、全文搜索、修订历史、密码登录。启动：
+
+```bash
+cd docs && php -S 127.0.0.1:8080
+# 浏览器打开 http://127.0.0.1:8080/
+```
+
+**所有内容都在外部 JSON 里，不需要改 PHP**：
+
+| 文件 | 作用 |
+| --- | --- |
+| `docs/data/config.json` | 站名、版本、标语、每页条数、最大修订数、默认标签、初始管理员账号密码 |
+| `docs/data/default_docs.json` | 首次启动写入的默认章节（`nodes` 数组） |
+| `docs/data/docs.json` | 运行时章节数据，后台编辑时写入 |
+| `docs/data/tags.json` | 运行时标签库 |
+| `docs/data/revisions.json` | 修订历史 |
+| `docs/data/admin.json` | 管理员账号，密码为 hash |
+
+改 `config.json` 后删掉 `data/` 下的 `docs.json` / `tags.json` / `admin.json`，下次访问即按新配置重建。两个外部 JSON 缺失或非法时系统退回内置默认值，不会白屏。运行时文件已加入 `.gitignore`；含初始密码的 `config.json` 入库，部署时请确保 Web 服务器禁止直接访问 `data/` 目录，登录后立即改密码。
 
 ---
 

@@ -5,6 +5,8 @@ import random
 
 import numpy as np
 
+from .paths import resolve_existing
+
 
 def set_seed(seed=42):
     """固定随机性，保证实验可复现。"""
@@ -31,6 +33,7 @@ def save_model(model, path):
 
 def load_model(model, path):
     """从 .npz 恢复参数，要求模型结构与保存时一致。"""
+    path = resolve_existing(path)
     expected = np.array([model.n_features, *model.head_outputs,
                          model.hidden, model.head_hidden], dtype=np.int64)
     with np.load(path) as data:
