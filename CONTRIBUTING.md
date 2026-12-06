@@ -48,6 +48,8 @@ python chat.py train --preset balanced --device gpu
 
 ### 算力与实验
 
+想用 CI 跑训练？`.github/workflows/` 有三个短时段工作流：`train-manual.yml`（手动选预设跑一段）、`train-smoke.yml`（每周 tiny 试跑 + 全量测试）、`train-relay.yml`（手动分段接力，靠断点 artifact 续训）。每段限时 50 分钟、默认 150 步，避免长时间占用 runner；断点保留 1 天。注意 CI 检出没有 CrossWOZ 语料，词表口径与本地模型不同，checkpoint 不能混用。细节见 README「用 GitHub Actions 训练」。
+
 `config.py` 已经精确计算了从 103K 到 72B 的参数量，并设计了 `np.memmap` 磁盘分片方案。
 
 - 如果你有多卡或大内存服务器，欢迎在 `medium`（1.1 亿）甚至 `large`（53 亿）规模下训练实验，分享 Loss 曲线和调参经验。

@@ -100,11 +100,13 @@ def _restore_rng(rng, raw):
 def train_chat_model(model, tokenizer, steps=400, batch_size=16, seq_len=48,
                      lr=0.003, log_every=50, seed=42, verbose=True,
                      lr_decay=True, restore_best=True,
-                     resume_from=None, save_every=0):
+                     resume_from=None, save_every=0, final_checkpoint=None):
     """训练对话模型。
 
     ``resume_from`` 指向 ``save_checkpoint`` 写出的 .npz，恢复后接着上次步数训练。
     ``save_every>0`` 时每 N 步写一次断点（写到 ``resume_from`` 或 ``save_path``）。
+    ``final_checkpoint`` 在最后一步额外写一份完整断点，供分段训练接力使用；
+    它保存的是最后一步的参数与优化器状态（在恢复最优权重之前），保证两者一致。
     """
     _install_stop_handler()
     ids = build_corpus_ids(tokenizer)
@@ -178,6 +180,13 @@ def train_chat_model(model, tokenizer, steps=400, batch_size=16, seq_len=48,
             save_checkpoint(target, model, optimizer, step, rng, smooth, best_smooth, history)
             if verbose:
                 print(f"  断点已保存 → {target}")
+
+    # 分段接力用：最后一步的完整状态（优化器/RNG 与参数一致），在恢复最优权重前保存
+    if final_checkpoint and start_step <= int(steps):
+        save_checkpoint(final_checkpoint, model, optimizer, int(steps), rng,
+                        smooth, best_smooth, history)
+        if verbose:
+            print(f"段末断点已保存 → {final_checkpoint}")
 
     if best_params is not None:
         for (_, param, _), snapshot in zip(model.parameters(), best_params):
@@ -289,6 +298,7 @@ def _main():
     parser.add_argument("--resume", default=None)
     parser.add_argument("--save-every", type=int, default=25)
     parser.add_argument("--log-every", type=int, default=50)
+    parser.add_argument("--checkpoint-out", default=None)
     args = parser.parse_args()
 
     tokenizer = CharTokenizer(CORPUS)
@@ -298,7 +308,8 @@ def _main():
     print("按 Ctrl+C 可安全停止并存断点\n")
     train_chat_model(model, tokenizer, steps=args.steps, batch_size=args.batch_size,
                      seq_len=args.seq_len, log_every=args.log_every,
-                     resume_from=args.resume, save_every=args.save_every)
+                     resume_from=args.resume, save_every=args.save_every,
+                     final_checkpoint=args.checkpoint_out)
     save_chat_model(model, tokenizer, args.output)
     print(f"\n模型已保存到 {args.output}")
     print("试一句：", generate(model, tokenizer, "你好", temperature=0.8))

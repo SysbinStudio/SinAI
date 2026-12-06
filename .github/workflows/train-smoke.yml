@@ -1,0 +1,42 @@
+name: 定时小规模试跑
+
+on:
+  schedule:
+    # 每周一 03:17 UTC（北京时间 11:17），避开整点拥堵
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: 单元测试
+        run: python -m unittest discover -s tests
+      - name: tiny 规模试跑 80 步
+        run: |
+          mkdir -p checkpoints
+          python chat.py train --preset tiny --steps 80 \
+            --save-every 0 --log-every 20 \
+            --output checkpoints/chat_smoke.npz 2>&1 | tee smoke.log
+      - name: 上传试跑日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: train-smoke-log-${{ github.run_number }}
+          path: |
+            smoke.log
+            checkpoints/chat_smoke.npz
+          retention-days: 3
+          if-no-files-found: warn

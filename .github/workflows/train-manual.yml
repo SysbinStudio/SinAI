@@ -1,0 +1,78 @@
+name: 手动训练（短时段）
+
+on:
+  workflow_dispatch:
+    inputs:
+      preset:
+        description: "规模预设"
+        required: true
+        default: balanced
+        type: choice
+        options:
+          - tiny
+          - small
+          - balanced
+          - medium
+      steps:
+        description: "本次训练到的目标总步数（建议每次 150~200）"
+        required: true
+        default: "150"
+        type: string
+      upload_checkpoint:
+        description: "上传断点 artifact（含优化器状态，约 300MB，默认关）"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      PRESET: ${{ inputs.preset }}
+      STEPS: ${{ inputs.steps }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: 参数校验
+        run: |
+          case "$STEPS" in
+            ''|*[!0-9]*) echo "steps 必须是正整数"; exit 1 ;;
+          esac
+          if [ "$STEPS" -lt 1 ] || [ "$STEPS" -gt 100000 ]; then
+            echo "steps 超出范围"; exit 1
+          fi
+      - name: 训练
+        run: |
+          mkdir -p checkpoints
+          python chat.py train --preset "$PRESET" --steps "$STEPS" \
+            --save-every 25 --log-every 25 \
+            --checkpoint-out checkpoints/chat.resume.npz \
+            --output "checkpoints/chat_${PRESET}.npz" 2>&1 | tee train.log
+      - name: 上传模型与日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chat-model-${{ inputs.preset }}-${{ github.run_number }}
+          path: |
+            checkpoints/chat_${{ inputs.preset }}.npz
+            train.log
+          retention-days: 7
+          if-no-files-found: warn
+      - name: 上传断点（可选）
+        if: ${{ inputs.upload_checkpoint }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: chat-resume-${{ inputs.preset }}
+          path: checkpoints/chat.resume.npz
+          retention-days: 1
+          if-no-files-found: warn

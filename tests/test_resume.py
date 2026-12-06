@@ -53,6 +53,24 @@ class TestCheckpointRoundtrip(unittest.TestCase):
             if os.path.exists(path):
                 os.remove(path)
 
+    def test_final_checkpoint_written_at_last_step(self):
+        path = os.path.join(tempfile.gettempdir(), "sinai_final_ckpt_test.npz")
+        try:
+            model = CharTransformer(self.tokenizer.vocab_size, dim=8, n_heads=2,
+                                     n_layers=1, ff_hidden=16, max_seq=16)
+            train_chat_model(model, self.tokenizer, steps=4, batch_size=2,
+                             seq_len=8, verbose=False, save_every=0,
+                             final_checkpoint=path)
+            self.assertTrue(os.path.exists(path))
+            with np.load(path, allow_pickle=False) as data:
+                self.assertEqual(int(data["step"]), 4)
+                self.assertEqual(len(data["history"]), 4)
+                self.assertIn("m0", data.files)
+                self.assertIn("v0", data.files)
+        finally:
+            if os.path.exists(path):
+                os.remove(path)
+
     def test_resume_continues_from_saved_step(self):
         path = os.path.join(tempfile.gettempdir(), "sinai_resume_unit.npz")
         try:

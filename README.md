@@ -335,7 +335,11 @@ SinAI/
 ├── MODEL_CARD.md                # 模型卡：能力边界与局限
 ├── CHANGELOG.md                 # 更新记录
 ├── start_chat.bat               # Windows 一键启动对话窗口
-├── .github/workflows/tests.yml  # GitHub Actions 自动跑测试
+├── .github/workflows/
+│   ├── tests.yml                # 每次 push/PR 自动跑测试
+│   ├── train-manual.yml         # 手动触发：短时段训练并上传模型
+│   ├── train-smoke.yml          # 每周定时：tiny 试跑 + 全量测试
+│   └── train-relay.yml          # 手动分段接力长训（断点 artifact）
 ├── requirements.txt
 ├── data/crosswoz/
 │   ├── train.json.zip           # 官方训练集（13.6 MB，5,012 段对话）
@@ -444,6 +448,20 @@ optimizer.step()                        # 三个任务只更新一次参数
 - 往 `sinai_nn/chat/data.py` 的 `BASE_CORPUS` / `BASE_KNOWLEDGE` 里补日常对话和项目知识；
 - 调大 `chat.py train` 的 `--steps / --dim / --layers`；
 - 想换词级分词，改 `CharTokenizer` 为词表分词即可，模型结构不用动。
+
+### 用 GitHub Actions 训练（分多次、短时段）
+
+公开仓库的 Actions 分钟数免费，但单个 job 最多 6 小时，而且长时间占用容易被滥用检测盯上。这里按**每段最多 50 分钟、手动触发**设计，三个 workflow 在 `.github/workflows/`：
+
+| 工作流 | 触发 | 做什么 |
+| --- | --- | --- |
+| `train-manual.yml` | 手动 | 选预设和目标步数，跑一段（默认 150 步），产出模型 + 日志 artifact；可选上传断点 |
+| `train-smoke.yml` | 每周一 03:17 UTC + 手动 | 全量测试 + tiny 规模 80 步试跑，纯回归，不产出大模型 |
+| `train-relay.yml` | 手动 | 分段接力：下载上一段的断点 artifact，读已完成步数，接着跑下一段，再上传新断点 |
+
+接力用法：首段 `resume_run_id` 留空 → 记下这次的 Run ID → 下一段填进去，预设保持一致 → 重复到 `target_steps`。断点 artifact 含优化器状态和 RNG，保留 1 天，要接力别隔太久。段末用 `chat.py train --checkpoint-out` 写完整断点，参数与优化器状态一致。
+
+**重要限制**：CI 检出不包含 CrossWOZ 语料和社区词表（都不入库），只有内置语料，词表约 235 字符。所以 Actions 训出来的模型和本地 800 步模型**词表口径不同，不能混用 checkpoint**；它适合做实验、验证脚本、跑小规模，想要能聊天的模型仍要本地拉语料重训。
 
 ---
 

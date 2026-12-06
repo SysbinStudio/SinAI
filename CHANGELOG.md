@@ -13,6 +13,7 @@
 - `/web on|off` 持久保存到 `data/chat_settings.json`，下次启动自动恢复；`--auto-reason` 可临时强制开启。
 - Windows 一键启动脚本 `start_chat.bat`。
 - GitHub Actions 自动跑单元测试，新增 `MODEL_CARD.md`、`CONTRIBUTING.md`（main 标准版通用贡献指南）。
+- 三个训练工作流：手动短时段训练、每周 tiny 试跑、手动分段接力（断点 artifact）；`chat.py train --checkpoint-out` 在段末写完整断点。
 
 ### Changed
 - Web 来源不再打印原始百分号 URL，改为解码后的「域名 + 路径尾部」。
