@@ -9,7 +9,7 @@ import numpy as np
 from sinai_nn.chat.data import CharTokenizer, CORPUS
 from sinai_nn.chat.model import CharTransformer
 from sinai_nn.chat.train import (
-    save_checkpoint, train_chat_model,
+    early_stop_state, save_checkpoint, train_chat_model,
     _rng_state, _restore_rng, _STOP_EVENT,
 )
 
@@ -131,6 +131,106 @@ class TestCheckpointRoundtrip(unittest.TestCase):
             with np.load(path, allow_pickle=False) as data:
                 self.assertEqual(int(data["step"]), 3)
                 self.assertEqual(len(data["history"]), 3)
+        finally:
+            if os.path.exists(path):
+                os.remove(path)
+
+
+class TestEarlyStopping(unittest.TestCase):
+    def setUp(self):
+        self.tokenizer = CharTokenizer(CORPUS)
+        self.model = CharTransformer(self.tokenizer.vocab_size, dim=8, n_heads=2,
+                                     n_layers=1, ff_hidden=16, max_seq=16)
+
+    def new_model(self):
+        return CharTransformer(self.tokenizer.vocab_size, dim=8, n_heads=2,
+                               n_layers=1, ff_hidden=16, max_seq=16)
+
+    def test_state_tracks_raw_loss_improvement(self):
+        best, stale, improved = early_stop_state(3.0, float("inf"), 0, 5)
+        self.assertTrue(improved)
+        self.assertEqual((best, stale), (3.0, 0))
+
+        best, stale, improved = early_stop_state(3.1, best, stale, 5)
+        self.assertFalse(improved)
+        self.assertEqual((best, stale), (3.0, 1))
+
+        best, stale, improved = early_stop_state(2.9, best, stale, 5)
+        self.assertTrue(improved)
+        self.assertEqual((best, stale), (2.9, 0))
+
+        # 微小波动不算创新低，避免噪声反复清零计数器
+        self.assertFalse(early_stop_state(2.9 + 1e-13, 2.9, 0, 5)[2])
+        # patience=0 关闭早停：记录最低值但不累计停滞
+        self.assertEqual(early_stop_state(9.0, 2.9, 0, 0)[:2], (2.9, 0))
+
+    def test_early_stop_saves_and_restores_best_weights(self):
+        path = os.path.join(tempfile.gettempdir(), "sinai_early_stop_test.npz")
+        try:
+            history = train_chat_model(self.model, self.tokenizer, steps=60,
+                                       batch_size=2, seq_len=8, verbose=False,
+                                       resume_from=path, save_every=1000,
+                                       early_stop_patience=5)
+            self.assertLess(len(history), 60)  # 确实提前停了
+            with np.load(path, allow_pickle=False) as data:
+                self.assertEqual(int(data["step"]), len(history))
+                self.assertAlmostEqual(float(data["best_raw"]), min(history), places=9)
+                self.assertEqual(int(data["best_raw_step"]), int(np.argmin(history)) + 1)
+                self.assertIn("bp0", data.files)
+                # 早停后模型里就是最低点权重，与主权重一致
+                from sinai_nn.backend import to_numpy
+                np.testing.assert_allclose(
+                    to_numpy(list(self.model.parameters())[0][1]), data["bp0"], rtol=1e-10)
+        finally:
+            if os.path.exists(path):
+                os.remove(path)
+
+    def test_resume_keeps_best_snapshot(self):
+        path = os.path.join(tempfile.gettempdir(), "sinai_early_resume_test.npz")
+        try:
+            first = train_chat_model(self.new_model(), self.tokenizer, steps=60,
+                                     batch_size=2, seq_len=8, verbose=False,
+                                     resume_from=path, save_every=1000,
+                                     early_stop_patience=5)
+            self.assertLess(len(first), 60)
+            with np.load(path, allow_pickle=False) as data:
+                expected_best = float(data["best_raw"])
+                self.assertIn("bp0", data.files)
+
+            # 从早停断点恢复：stale 计数被继承，快照被读回，不会丢最低点信息
+            model2 = self.new_model()
+            history2 = train_chat_model(model2, self.tokenizer, steps=200,
+                                        batch_size=2, seq_len=8, verbose=False,
+                                        resume_from=path, early_stop_patience=5)
+            self.assertGreater(len(history2), len(first))
+            with np.load(path, allow_pickle=False) as data:
+                self.assertLessEqual(float(data["best_raw"]), expected_best)
+                self.assertIn("bp0", data.files)
+        finally:
+            if os.path.exists(path):
+                os.remove(path)
+
+    def test_patience_zero_runs_all_steps(self):
+        history = train_chat_model(self.new_model(), self.tokenizer, steps=6,
+                                   batch_size=2, seq_len=8, verbose=False,
+                                   early_stop_patience=0)
+        self.assertEqual(len(history), 6)
+
+    def test_run_full_but_restore_raw_best_weights(self):
+        """默认关闭早停：跑满步数，但交付的是原始 loss 最低点权重。"""
+        path = os.path.join(tempfile.gettempdir(), "sinai_raw_best_test.npz")
+        try:
+            model = self.new_model()
+            history = train_chat_model(model, self.tokenizer, steps=12, batch_size=2,
+                                       seq_len=8, verbose=False, early_stop_patience=0,
+                                       final_checkpoint=path)
+            self.assertEqual(len(history), 12)
+            with np.load(path, allow_pickle=False) as data:
+                self.assertIn("bp0", data.files)
+                self.assertAlmostEqual(float(data["best_raw"]), min(history), places=9)
+                from sinai_nn.backend import to_numpy
+                np.testing.assert_allclose(
+                    to_numpy(list(model.parameters())[0][1]), data["bp0"], rtol=1e-10)
         finally:
             if os.path.exists(path):
                 os.remove(path)

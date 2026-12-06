@@ -37,12 +37,18 @@ def command_train(args):
     print(f"词表大小 {tokenizer.vocab_size}")
     print(model.describe())
     print(f"语料 {len(CORPUS)} 句，开始训练生成模型")
+    patience = args.early_stop_patience
+    print("训练结束后会自动恢复原始 loss 最低点的权重（不是最后一步的权重）")
+    if patience > 0:
+        print(f"早停已开启：原始 loss 连续 {patience} 步没有创新低就提前停止"
+              f"（--early-stop-patience 0 可关闭）")
     print("随时按 Ctrl+C 可安全停止：自动存断点，下次加 --resume 接着跑\n")
     train_chat_model(model, tokenizer, steps=args.steps, batch_size=args.batch_size,
                      seq_len=args.seq_len, lr=args.lr, log_every=args.log_every,
                      seed=args.seed, lr_decay=not args.no_lr_decay,
                      resume_from=args.resume, save_every=args.save_every,
-                     final_checkpoint=args.checkpoint_out)
+                     final_checkpoint=args.checkpoint_out,
+                     early_stop_patience=patience)
     save_chat_model(model, tokenizer, args.output)
     print(f"\n模型已保存到 {args.output}")
     print("试一句：", generate(model, tokenizer, "你好", temperature=0.8, seed=args.seed))
@@ -189,6 +195,8 @@ def main():
                          help="每 N 步保存一次断点（0=不保存；默认 25）")
     p_train.add_argument("--checkpoint-out", default=None,
                          help="段末额外写一份完整断点到该路径（分段接力用）")
+    p_train.add_argument("--early-stop-patience", type=int, default=0,
+                         help="原始 loss 连续 N 步没创新低就早停（默认 0=关闭；无论是否早停都会恢复最低点权重）")
     p_train.add_argument("--output", default=DEFAULT_CHAT_MODEL)
     add_device_arg(p_train)
     p_train.set_defaults(func=command_train)

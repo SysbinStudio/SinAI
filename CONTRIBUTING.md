@@ -54,7 +54,8 @@ python chat.py train --preset balanced --device gpu
 
 - 如果你有多卡或大内存服务器，欢迎在 `medium`（1.1 亿）甚至 `large`（53 亿）规模下训练实验，分享 Loss 曲线和调参经验。
 - 训练默认每 25 步自动存断点，按 `Ctrl+C` 安全存盘退出，下次加 `--resume checkpoints/chat.resume.npz` 接着跑。
-- 跑完请把 Loss 曲线、困惑度、硬件配置和耗时发到 Issue——这些实验数据对社区极其宝贵。
+- 训练结束会自动恢复原始 loss 最低点权重（而不是最后一步）；早停默认关闭，`--early-stop-patience N` 可按需开启，但单步 loss 噪声大，做对照实验建议保持固定步数。
+- 跑完请把 Loss 曲线、困惑度、硬件配置和耗时发到 Issue——这些实验数据对社区极其宝贵。可用 `python plot_training.py` 从断点直接生成曲线图。
 
 ### 词表与语料扩展
 

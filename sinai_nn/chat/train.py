@@ -57,19 +57,28 @@ def sample_batch(ids, batch_size, seq_len, rng):
     return x, y
 
 
-def save_checkpoint(path, model, optimizer, step, rng, smooth, best_smooth, history):
-    """保存断点：模型参数 + Adam 状态 + 进度 + RNG，支持中途恢复。"""
+def save_checkpoint(path, model, optimizer, step, rng, smooth, best_smooth, history,
+                    best_params=None, best_raw=None, best_raw_step=None):
+    """保存断点：模型参数 + Adam 状态 + 进度 + RNG，支持中途恢复。
+
+    ``best_params`` 是原始 loss 最低点的权重快照，单独存成 ``bp{i}``。
+    这样早停后从断点恢复时，仍能拿回真正的最低点权重，而不是最后一步的权重。
+    """
     parent = os.path.dirname(os.path.abspath(path))
     os.makedirs(parent, exist_ok=True)
     payload = {"step": np.array(step), "rng_state": _rng_state(rng),
                "smooth": np.array(smooth if smooth is not None else 0.0),
                "best_smooth": np.array(best_smooth),
-               "history": np.asarray(history, dtype=np.float64)}
+               "history": np.asarray(history, dtype=np.float64),
+               "best_raw": np.array(best_raw if best_raw is not None else float("inf")),
+               "best_raw_step": np.array(best_raw_step if best_raw_step is not None else 0)}
     for i, (_, param, _) in enumerate(model.parameters()):
         # GPU 参数必须先拿回 CPU 才能进 np.savez
         payload[f"p{i}"] = to_numpy(param)
         payload[f"m{i}"] = to_numpy(optimizer.m[i])
         payload[f"v{i}"] = to_numpy(optimizer.v[i])
+        if best_params is not None:
+            payload[f"bp{i}"] = to_numpy(best_params[i])
     np.savez(path, **payload)
     return path
 
@@ -97,16 +106,37 @@ def _restore_rng(rng, raw):
     rng.bit_generator.state = state
 
 
+def early_stop_state(loss, best, stale, patience):
+    """按原始 loss 更新早停状态，返回 ``(best, stale, improved)``。
+
+    只认严格低于历史最低（留 1e-12 容差）才算创新低，避免噪声把计数器反复清零。
+    ``patience<=0`` 表示关闭早停，此时只记录最低值、不累计停滞步数。
+    """
+    loss = float(loss)
+    improved = loss < best - 1e-12
+    if improved:
+        best, stale = loss, 0
+    elif patience > 0:
+        stale += 1
+    return best, stale, improved
+
+
 def train_chat_model(model, tokenizer, steps=400, batch_size=16, seq_len=48,
                      lr=0.003, log_every=50, seed=42, verbose=True,
                      lr_decay=True, restore_best=True,
-                     resume_from=None, save_every=0, final_checkpoint=None):
+                     resume_from=None, save_every=0, final_checkpoint=None,
+                     early_stop_patience=0):
     """训练对话模型。
 
     ``resume_from`` 指向 ``save_checkpoint`` 写出的 .npz，恢复后接着上次步数训练。
     ``save_every>0`` 时每 N 步写一次断点（写到 ``resume_from`` 或 ``save_path``）。
     ``final_checkpoint`` 在最后一步额外写一份完整断点，供分段训练接力使用；
     它保存的是最后一步的参数与优化器状态（在恢复最优权重之前），保证两者一致。
+
+    无论早停是否开启，训练结束都会把**原始 loss 最低点**的权重恢复到模型，
+    并写进断点的 ``bp{i}`` 字段（旧断点没有该字段时退回 EMA 平滑口径）。
+    ``early_stop_patience>0`` 才额外开启早停：原始 loss 连续 N 步没创新低就提前停止。
+    默认关闭，因为单步 loss 噪声大，早停可能在真正的最低点出现前就误停。
     """
     _install_stop_handler()
     ids = build_corpus_ids(tokenizer)
@@ -117,6 +147,11 @@ def train_chat_model(model, tokenizer, steps=400, batch_size=16, seq_len=48,
     smooth = None
     best_smooth = float("inf")
     best_params = None
+    best_raw = float("inf")
+    best_raw_step = 0
+    best_raw_params = None
+    stale = 0
+    patience = max(0, int(early_stop_patience))
     start_step = 1
 
     if resume_from and os.path.exists(resume_from):
@@ -126,21 +161,39 @@ def train_chat_model(model, tokenizer, steps=400, batch_size=16, seq_len=48,
             smooth = float(data["smooth"]) or None
             best_smooth = float(data["best_smooth"])
             history = [float(x) for x in data["history"]]
+            if "best_raw" in data.files:
+                best_raw = float(data["best_raw"])
+                best_raw_step = int(data["best_raw_step"])
+            elif history:
+                # 旧断点没有单独字段：从 history 反推最低点（但没有权重快照）
+                best_raw = min(history)
+                best_raw_step = int(np.argmin(history)) + 1
+            if history:
+                stale = max(0, len(history) - best_raw_step)
             params = list(model.parameters())
+            has_best_snapshot = "bp0" in data.files
+            if has_best_snapshot:
+                best_raw_params = []
             for i, (_, param, _) in enumerate(params):
                 # npz 里是 CPU 数组，恢复到当前设备（GPU 模式下需上传）
                 param[...] = asarray(data[f"p{i}"])
                 optimizer.m[i] = asarray(data[f"m{i}"])
                 optimizer.v[i] = asarray(data[f"v{i}"])
+                if has_best_snapshot:
+                    best_raw_params.append(asarray(data[f"bp{i}"]))
             optimizer.t = start_step - 1
         if verbose:
-            print(f"从断点恢复：已完成 {start_step - 1} 步，继续训练到 {steps} 步")
+            print(f"从断点恢复：已完成 {start_step - 1} 步，继续训练到 {steps} 步"
+                  f"（原始 loss 最低 {best_raw:.4f} @ 第 {best_raw_step} 步，"
+                  f"已停滞 {stale} 步）" if history else
+                  f"从断点恢复：已完成 {start_step - 1} 步，继续训练到 {steps} 步")
 
     if start_step > steps:
         if verbose:
             print(f"断点已完成 {start_step - 1} 步，无需继续")
         return history
 
+    early_stopped = False
     for step in range(start_step, int(steps) + 1):
         # 收到停止请求：把已完成的最新一步存成断点，然后干净退出。
         if _STOP_EVENT.is_set():
@@ -171,28 +224,71 @@ def train_chat_model(model, tokenizer, steps=400, batch_size=16, seq_len=48,
             best_smooth = smooth
             best_params = [param.copy() for _, param, _ in model.parameters()]
 
+        # 原始 loss 口径的最低点：早停判据，与上面的 EMA 平滑口径独立
+        best_raw, stale, improved = early_stop_state(loss, best_raw, stale, patience)
+        if improved:
+            best_raw_step = step
+            best_raw_params = [param.copy() for _, param, _ in model.parameters()]
+
         if verbose and (step == start_step or step % log_every == 0 or step == steps):
+            extra = f"  raw_best={best_raw:.4f}@{best_raw_step}  stale={stale}" if patience else ""
             print(f"step {step:04d}/{steps}  loss={loss:.4f}  smooth={smooth:.4f}  "
-                  f"lr={optimizer.lr:.5f}  ppl={min(np.exp(loss), 1e6):.1f}")
+                  f"lr={optimizer.lr:.5f}  ppl={min(np.exp(loss), 1e6):.1f}{extra}")
 
         if save_every and step % save_every == 0 and step < steps:
             target = resume_from or "checkpoints/chat.resume.npz"
-            save_checkpoint(target, model, optimizer, step, rng, smooth, best_smooth, history)
+            save_checkpoint(target, model, optimizer, step, rng, smooth, best_smooth, history,
+                            best_params=best_raw_params,
+                            best_raw=best_raw, best_raw_step=best_raw_step)
             if verbose:
                 print(f"  断点已保存 → {target}")
 
+        if patience and stale >= patience:
+            early_stopped = True
+            if verbose:
+                print(f"\n早停：原始 loss 连续 {stale} 步没有创新低"
+                      f"（最低 {best_raw:.4f} @ 第 {best_raw_step} 步，当前第 {step} 步）")
+            if best_raw_params is not None:
+                for (_, param, _), snapshot in zip(model.parameters(), best_raw_params):
+                    param[...] = snapshot
+                if verbose:
+                    print(f"已恢复原始 loss 最低点的权重：第 {best_raw_step} 步")
+            elif verbose:
+                print("注意：旧断点没有最低点权重快照，只能沿用当前权重；新断点会保存 bp{i} 字段")
+            # 清零动量，让断点里的参数与优化器状态处于同一起点
+            optimizer.m = [np.zeros_like(m) for m in optimizer.m]
+            optimizer.v = [np.zeros_like(v) for v in optimizer.v]
+            optimizer.t = step
+            target = resume_from or "checkpoints/chat.resume.npz"
+            save_checkpoint(target, model, optimizer, step, rng, smooth, best_smooth, history,
+                            best_params=best_raw_params,
+                            best_raw=best_raw, best_raw_step=best_raw_step)
+            if verbose:
+                print(f"早停断点已保存 → {target}")
+            break
+
     # 分段接力用：最后一步的完整状态（优化器/RNG 与参数一致），在恢复最优权重前保存
-    if final_checkpoint and start_step <= int(steps):
+    if final_checkpoint and not early_stopped and start_step <= int(steps):
         save_checkpoint(final_checkpoint, model, optimizer, int(steps), rng,
-                        smooth, best_smooth, history)
+                        smooth, best_smooth, history,
+                        best_params=best_raw_params,
+                        best_raw=best_raw, best_raw_step=best_raw_step)
         if verbose:
             print(f"段末断点已保存 → {final_checkpoint}")
 
-    if best_params is not None:
-        for (_, param, _), snapshot in zip(model.parameters(), best_params):
-            param[...] = snapshot
-        if verbose:
-            print(f"恢复平滑 loss 最低的权重：smooth={best_smooth:.4f}")
+    if not early_stopped:
+        # 默认行为：跑满设定步数，但交出去的是原始 loss 最低点的权重
+        if best_raw_params is not None:
+            for (_, param, _), snapshot in zip(model.parameters(), best_raw_params):
+                param[...] = snapshot
+            if verbose:
+                print(f"恢复原始 loss 最低的权重：loss={best_raw:.4f} @ 第 {best_raw_step} 步")
+        elif best_params is not None:
+            # 兼容旧断点：没有 bp{i} 快照时退回 EMA 平滑口径
+            for (_, param, _), snapshot in zip(model.parameters(), best_params):
+                param[...] = snapshot
+            if verbose:
+                print(f"恢复平滑 loss 最低的权重：smooth={best_smooth:.4f}")
     return history
 
 
@@ -299,6 +395,8 @@ def _main():
     parser.add_argument("--save-every", type=int, default=25)
     parser.add_argument("--log-every", type=int, default=50)
     parser.add_argument("--checkpoint-out", default=None)
+    parser.add_argument("--early-stop-patience", type=int, default=0,
+                        help="原始 loss 连续 N 步没创新低就早停（默认 0=关闭；无论是否早停都会恢复最低点权重）")
     args = parser.parse_args()
 
     tokenizer = CharTokenizer(CORPUS)
@@ -309,7 +407,8 @@ def _main():
     train_chat_model(model, tokenizer, steps=args.steps, batch_size=args.batch_size,
                      seq_len=args.seq_len, log_every=args.log_every,
                      resume_from=args.resume, save_every=args.save_every,
-                     final_checkpoint=args.checkpoint_out)
+                     final_checkpoint=args.checkpoint_out,
+                     early_stop_patience=args.early_stop_patience)
     save_chat_model(model, tokenizer, args.output)
     print(f"\n模型已保存到 {args.output}")
     print("试一句：", generate(model, tokenizer, "你好", temperature=0.8))
