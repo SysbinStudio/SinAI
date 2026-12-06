@@ -121,6 +121,21 @@ class TestChatEndToEnd(unittest.TestCase):
         self.assertTrue(hits)
         self.assertIn("车型", hits[0][2])
 
+    def test_common_sense_questions_hit_builtin_knowledge(self):
+        """常识问答必须优先命中内置条目，不能被 CrossWOZ 模板抢答。"""
+        retriever = KnowledgeRetriever()
+        expected = {
+            "北京是中国的首都吗": "北京是中国的首都",
+            "中国的首都是哪里": "中国的首都是北京",
+            "水的化学式是什么": "H2O",
+            "太阳从哪边升起": "东方升起",
+            "光速是多少": "299792458",
+        }
+        for query, fragment in expected.items():
+            hits = retriever.retrieve(query, top_k=1)
+            self.assertTrue(hits, query)
+            self.assertIn(fragment, hits[0][2], query)
+
     def test_train_generate_save_load(self):
         set_seed(4)
         tokenizer = CharTokenizer(CORPUS)
