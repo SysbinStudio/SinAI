@@ -100,6 +100,18 @@ python chat.py train --preset balanced --steps 500 \
 
 断点文件含模型参数、Adam 一阶/二阶矩、RNG 状态和已完成步数，恢复后学习率按**新的总步数**重新计算余弦曲线。想换一个总步数继续跑也可以（比如先跑 200 步试水，再改成 500 步续训）。`--save-every` 可调存档间隔，设 0 关闭。
 
+**最低点权重（默认）**：训练跑满设定步数后，程序会把**原始 loss 最低点**的权重恢复到模型并保存，而不是最后一步的权重——作者数据里 800 步训练的第 686 步 loss 1.996 是全程最低，最终交付的就是这一步的权重。最低点快照同时写进断点的 `bp{i}` 字段，断点体积约增加一个模型。
+
+**早停（默认关闭）**：`--early-stop-patience N` 可让原始 loss 连续 N 步没创新低时提前停止，结束时同样恢复最低点权重。作者数据里 N=50 会在第 303 步误停（当时最低 2.6849 @ 253 步），因为 1.996 是突然出现的单点低值，在线规则无法预知；单步 loss 噪声大，一般不建议开启。
+
+训练曲线可用 `plot_training.py` 从断点直接画出来（纯 NumPy，不需要 matplotlib）：
+
+```bash
+python plot_training.py --data checkpoints/chat.resume.npz --out data/training_curves.html
+```
+
+生成单文件 HTML：Loss / PPL 双轴、悬停看每步数值、可调平滑窗口、可导出 SVG。
+
 用不同模型聊天：
 
 ```bash

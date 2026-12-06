@@ -67,7 +67,7 @@ SinAI 默认且始终坚持**纯 NumPy**。但为了能在有显卡的机器上�
 
 SinAI 的 `config.py` 已经精确计算了从 103K 到 72B 的参数量，并设计了 `np.memmap` 磁盘分片方案。
 - 如果你拥有多卡或大内存服务器，欢迎帮我们在 `medium` (110M) 甚至 `large` (5.3B) 规模下进行训练实验，并分享你的 Loss 曲线和调参经验！
-- 有显卡的话，用可选 CuPy 后端（`--device gpu`）跑会快得多。训练默认每 25 步自动存断点，按 `Ctrl+C` 会安全存盘退出，下次加 `--resume checkpoints/chat.resume.npz` 接着跑。**跑完请把 Loss 曲线、困惑度、硬件配置和耗时发到 Issue 里**——这些实验数据对社区极其宝贵。
+- 有显卡的话，用可选 CuPy 后端（`--device gpu`）跑会快得多。训练默认每 25 步自动存断点，按 `Ctrl+C` 会安全存盘退出，下次加 `--resume checkpoints/chat.resume.npz` 接着跑。训练结束会自动恢复原始 loss 最低点权重（而不是最后一步）；早停默认关闭，`--early-stop-patience N` 可按需开启，但单步 loss 噪声大，做对照实验建议保持固定步数。**跑完请把 Loss 曲线、困惑度、硬件配置和耗时发到 Issue 里**——可用 `python plot_training.py` 从断点直接生成曲线图。
 - 参考实测（作者的无卡机器，CPU）：`balanced` (2778万) 约 7 秒/步；`medium` (1.1亿) 约 15.8 秒/步。我们非常想知道 GPU 上能快多少！
 
 ## 🛠️ 如何开始？

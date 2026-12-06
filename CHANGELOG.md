@@ -5,6 +5,8 @@
 ## Unreleased
 
 ### Added
+- 训练结束恢复原始 loss 最低点权重（而不是最后一步），断点新增 `bp{i}` 快照与 `best_raw` 字段；可选 `--early-stop-patience N` 早停，默认关闭（单步 loss 噪声会在真正最低点前误停）。
+- `plot_training.py`：从断点 history 生成 Loss / PPL 交互曲线（单文件 HTML，可导出 SVG），零新增依赖。
 - 算式直接计算：AST 白名单解析，不执行任意代码；`1+1`、`sqrt(9)+1`、中文问法和全角符号均可识别，回复标 `[计算]`。
 - 对话上下文从 8 轮扩到 20 轮；旧对话压成摘要而不是丢弃，新增 `/compact`、`/context`、`/save`、`/load`。
 - 对话历史存到 `data/chat_history.json`，启动时自动恢复；异常写入 `data/chat.log`。
