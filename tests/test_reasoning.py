@@ -172,11 +172,33 @@ class TestContextAwareReasoning(unittest.TestCase):
                context="问:故宫门票\n答:旺季60元")
         self.assertTrue(any("故宫门票" in query for query in seen))
 
+    def test_standalone_question_does_not_inherit_context(self):
+        """自带主语的新问题不能继承上一轮答案，否则会串台。"""
+        context = "问:对数是什么\n答:对数的定义是: 如果a^x=N... (来源: baike.baidu.com)"
+        for question in ("素数是什么", "这个项目是用于啥用的?"):
+            merged = build_context_query(question, context)
+            self.assertEqual(merged, question)
+            self.assertNotIn("对数", merged)
+
+    def test_context_never_carries_answer(self):
+        """即使是承接句，也只带上轮问题，不带答案里的来源标注。"""
+        merged = build_context_query(
+            "它多少钱", "问:故宫门票\n答:旺季60元 (来源: example.com)")
+        self.assertIn("故宫门票", merged)
+        self.assertNotIn("60元", merged)
+        self.assertNotIn("来源", merged)
+
 
 class TestCommonSenseFallback(unittest.TestCase):
     def test_common_sense_answer(self):
         self.assertEqual(common_sense_answer("人有几个耳朵？"), "人有两个耳朵。")
         self.assertIsNone(common_sense_answer("量子计算是什么"))
+
+    def test_project_intro_answer(self):
+        for question in ("这个项目是用于啥用的?", "这个项目是干嘛用的", "SinAI 是什么"):
+            answer = common_sense_answer(question)
+            self.assertIn("SinAI", answer)
+            self.assertIn("NumPy", answer)
 
     def test_reason_uses_common_sense_without_web(self):
         def forbidden(*args, **kwargs):

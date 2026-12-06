@@ -184,13 +184,47 @@ def _title_key(text):
     return _NON_WORD.sub("", _TITLE_SUFFIX.sub("", text or ""))
 
 
+# 承接句识别：只有「它多少钱」「那个呢」这类没有具体主语的问法才需要带上下文。
+# 「素数是什么」「这个项目是用于啥用的?」自带主语，即使含「这个」也不是承接句。
+_PRONOUNS = ("前者", "后者", "这个", "那个", "这些", "那些",
+             "它", "他", "她", "这", "那", "其", "此")
+_QUESTION_WORDS = (
+    "多少钱", "是什么", "什么是", "什么叫", "为什么", "怎么样",
+    "怎么", "如何", "哪里", "哪儿", "何时", "多少", "几",
+    "吗", "呢", "吧", "啊",
+)
+
+
+def is_followup(query):
+    """当前问题是否依赖上一轮上下文（去掉疑问词后只剩代词）。"""
+    core = (query or "").strip()
+    if not core:
+        return False
+    for word in _QUESTION_WORDS:
+        core = core.replace(word, " ")
+    core = re.sub(r"[\s?？!！,，。、~～]+", "", core)
+    if not core:
+        return False
+    for word in _PRONOUNS:
+        core = core.replace(word, "")
+    return core == ""
+
+
 def build_context_query(query, context=""):
-    """把最近两轮对话带到检索词里，处理「它多少钱」这类承接句。"""
+    """把上一轮的**问题**带到检索词里，只用于「它多少钱」这类承接句。
+
+    绝不把上一轮答案拼进检索词：答案里带来源标注和整套措辞，
+    会把下一轮检索带偏（问「素数是什么」却搜出上一轮的对数定义）。
+    """
     value = (query or "").strip()
-    if not context:
+    if not context or not is_followup(value):
         return value
-    lines = [line.strip() for line in str(context).splitlines() if line.strip()][-2:]
-    tail = " ".join(re.sub(r"^(问|答):", "", line) for line in lines).strip()
+    lines = [line.strip() for line in str(context).splitlines() if line.strip()]
+    # 只认「问:」行；没有标记的历史宁可不合并，也不拿答案去猜。
+    questions = [re.sub(r"^问:", "", line) for line in lines if line.startswith("问:")]
+    if not questions:
+        return value
+    tail = " ".join(questions[-2:]).strip()
     if not tail or tail in value:
         return value
     joined = f"{tail[-80:]} {value}".strip()
