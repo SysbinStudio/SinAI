@@ -348,11 +348,24 @@ COMMON_SENSE = {
     "一周有几天": "一周有七天。",
 }
 
+# 项目自我介绍：Web 搜「这个项目」只会返回通用项目管理词条，
+# 用精确问法表直接回答，避免把这个项目答成别的东西。
+_PROJECT_INTRO = ("SinAI 是一个从零用 Python/NumPy 写的神经网络项目，"
+                  "字符级 Transformer 做中文对话，支持知识库检索、思维链推理和断点续训。")
+_PROJECT_QUESTION_KEYS = (
+    "这个项目是用于啥用的", "这个项目是干嘛用的", "这个项目是干什么的",
+    "这个项目有什么用", "这个项目是做什么的", "这个项目是什么",
+    "这个项目用于什么", "这个项目有什么功能", "这个项目能干什么",
+    "sinai是什么", "sinai是干嘛的", "sinai项目是什么",
+)
+
 
 def common_sense_answer(query):
-    """查询内置常识；返回 None 表示没有收录。"""
+    """查询内置常识与项目介绍；返回 None 表示没有收录。"""
     key = "".join(ch for ch in (query or "").strip().lower()
                   if not ch.isspace() and ch not in "?？!！.。,，、~～")
+    if key in _PROJECT_QUESTION_KEYS:
+        return _PROJECT_INTRO
     return COMMON_SENSE.get(key)
 
 
