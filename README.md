@@ -242,6 +242,20 @@ cd docs && php -S 127.0.0.1:8080
 
 详见 `CONTRIBUTING.md`。核心规则：只提交字符表和来源说明，不提交受版权保护的原始语料；PR 发到 `ce-community` 分支；涉及前向/反向传播改动必须附数值梯度校验。
 
+### 用 GitHub Actions 训练（分多次、短时段）
+
+公开仓库的 Actions 分钟数免费，但单个 job 最多 6 小时，长时间占用容易被滥用检测盯上。这里按**每段最多 50 分钟、手动触发**设计，三个工作流在 `.github/workflows/`：
+
+| 工作流 | 触发 | 做什么 |
+| --- | --- | --- |
+| `train-manual.yml` | 手动 | 选预设和目标步数，跑一段（默认 150 步），产出模型 + 日志 artifact；可选上传断点 |
+| `train-smoke.yml` | 每周一 03:17 UTC + 手动 | 全量测试 + tiny 规模 80 步试跑，纯回归，不产出大模型 |
+| `train-relay.yml` | 手动 | 分段接力：下载上一段的断点 artifact，读已完成步数，接着跑下一段，再上传新断点 |
+
+接力用法：首段 `resume_run_id` 留空 → 记下这次的 Run ID → 下一段填进去，预设保持一致 → 重复到 `target_steps`。断点 artifact 含优化器状态和 RNG，保留 1 天。段末用 `chat.py train --checkpoint-out` 写完整断点，参数与优化器状态一致。
+
+**重要限制**：CI 检出不含 CrossWOZ 语料，也不含 `community/vocab.json`（都不入库），只有内置语料，词表约 235 字符。所以 Actions 训出来的模型和本地模型**词表口径不同，不能混用 checkpoint**；它适合做实验、验证脚本、跑小规模。CE 的词表贡献请照旧走 PR。
+
 ## 能力与边界
 
 - 仍是**字符级**小模型，不是通用智能；语料决定它能聊什么。
@@ -270,7 +284,11 @@ CONTRIBUTING.md       # 词表贡献指南
 MODEL_CARD.md         # 模型卡：能力边界与局限
 CHANGELOG.md          # 更新记录
 start_chat.bat        # Windows 一键启动对话窗口
-.github/workflows/tests.yml  # GitHub Actions 自动跑测试
+.github/workflows/
+  tests.yml            # 每次 push/PR 自动跑测试
+  train-manual.yml     # 手动触发：短时段训练并上传模型
+  train-smoke.yml      # 每周定时：tiny 试跑 + 全量测试
+  train-relay.yml      # 手动分段接力长训（断点 artifact）
 chat.py / chat_window.py / run.py / prepare_crosswoz.py
 tests/                # 梯度校验、语料接入、规模配置测试
 ```

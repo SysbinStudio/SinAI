@@ -63,6 +63,8 @@ SinAI 默认且始终坚持**纯 NumPy**。但为了能在有显卡的机器上�
 - *注：核心前向/反向传播的改动，请务必附上数值梯度校验结果。*
 
 ### 💻 算力与实验 (Compute & Experiments)
+想用 CI 跑训练？`.github/workflows/` 有三个短时段工作流：`train-manual.yml`（手动选预设跑一段）、`train-smoke.yml`（每周 tiny 试跑 + 全量测试）、`train-relay.yml`（手动分段接力，靠断点 artifact 续训）。每段限时 50 分钟、默认 150 步，避免长时间占用 runner；断点保留 1 天。注意 CI 检出没有 CrossWOZ 语料，也没有社区词表，词表口径与本地模型不同，checkpoint 不能混用。
+
 SinAI 的 `config.py` 已经精确计算了从 103K 到 72B 的参数量，并设计了 `np.memmap` 磁盘分片方案。
 - 如果你拥有多卡或大内存服务器，欢迎帮我们在 `medium` (110M) 甚至 `large` (5.3B) 规模下进行训练实验，并分享你的 Loss 曲线和调参经验！
 - 有显卡的话，用可选 CuPy 后端（`--device gpu`）跑会快得多。训练默认每 25 步自动存断点，按 `Ctrl+C` 会安全存盘退出，下次加 `--resume checkpoints/chat.resume.npz` 接着跑。**跑完请把 Loss 曲线、困惑度、硬件配置和耗时发到 Issue 里**——这些实验数据对社区极其宝贵。

@@ -41,7 +41,8 @@ def command_train(args):
     train_chat_model(model, tokenizer, steps=args.steps, batch_size=args.batch_size,
                      seq_len=args.seq_len, lr=args.lr, log_every=args.log_every,
                      seed=args.seed, lr_decay=not args.no_lr_decay,
-                     resume_from=args.resume, save_every=args.save_every)
+                     resume_from=args.resume, save_every=args.save_every,
+                     final_checkpoint=args.checkpoint_out)
     save_chat_model(model, tokenizer, args.output)
     print(f"\n模型已保存到 {args.output}")
     print("试一句：", generate(model, tokenizer, "你好", temperature=0.8, seed=args.seed))
@@ -186,6 +187,8 @@ def main():
     p_train.add_argument("--resume", default=None, help="从断点 .npz 恢复训练")
     p_train.add_argument("--save-every", type=int, default=25,
                          help="每 N 步保存一次断点（0=不保存；默认 25）")
+    p_train.add_argument("--checkpoint-out", default=None,
+                         help="段末额外写一份完整断点到该路径（分段接力用）")
     p_train.add_argument("--output", default=DEFAULT_CHAT_MODEL)
     add_device_arg(p_train)
     p_train.set_defaults(func=command_train)

@@ -1,0 +1,122 @@
+name: 断点接力长训（手动分段）
+
+on:
+  workflow_dispatch:
+    inputs:
+      preset:
+        description: "规模预设（需与上一段一致）"
+        required: true
+        default: balanced
+        type: choice
+        options:
+          - tiny
+          - small
+          - balanced
+          - medium
+      segment_steps:
+        description: "本段新增步数（建议 150，最多 200）"
+        required: true
+        default: "150"
+        type: string
+      target_steps:
+        description: "总目标步数（达到后本段不再训练）"
+        required: true
+        default: "800"
+        type: string
+      resume_run_id:
+        description: "上一段的 Run ID；首段留空"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      PRESET: ${{ inputs.preset }}
+      SEGMENT: ${{ inputs.segment_steps }}
+      TARGET_TOTAL: ${{ inputs.target_steps }}
+      RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: 参数校验
+        run: |
+          for n in "$SEGMENT" "$TARGET_TOTAL"; do
+            case "$n" in
+              ''|*[!0-9]*) echo "步数必须是正整数: $n"; exit 1 ;;
+            esac
+          done
+          if [ "$SEGMENT" -lt 1 ] || [ "$SEGMENT" -gt 200 ]; then
+            echo "单段步数请在 1~200 之间，避免长时间占用 runner"; exit 1
+          fi
+          case "$RESUME_RUN_ID" in
+            ''|*[!0-9]*) echo "Run ID 只能是数字"; exit 1 ;;
+          esac
+      - name: 下载上一段断点
+        if: ${{ inputs.resume_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: chat-relay-resume-${{ inputs.preset }}
+          path: checkpoints
+          run-id: ${{ inputs.resume_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: 计算本段目标步数
+        id: plan
+        run: |
+          done=0
+          if [ -f checkpoints/chat.resume.npz ]; then
+            done=$(python -c "import numpy as np; print(int(np.load('checkpoints/chat.resume.npz')['step']))")
+          elif [ -n "$RESUME_RUN_ID" ]; then
+            echo "找不到上一段断点，请检查 Run ID 与预设"; exit 1
+          fi
+          target=$(( done + SEGMENT ))
+          if [ "$target" -gt "$TARGET_TOTAL" ]; then target="$TARGET_TOTAL"; fi
+          echo "已完成 ${done} 步，本段训练到 ${target} 步"
+          echo "target=$target" >> "$GITHUB_OUTPUT"
+          echo "done=$done" >> "$GITHUB_OUTPUT"
+      - name: 训练本段
+        if: ${{ steps.plan.outputs.done < inputs.target_steps }}
+        run: |
+          mkdir -p checkpoints
+          resume_arg=""
+          if [ -f checkpoints/chat.resume.npz ]; then
+            resume_arg="--resume checkpoints/chat.resume.npz"
+          fi
+          python chat.py train --preset "$PRESET" --steps ${{ steps.plan.outputs.target }} \
+            $resume_arg --save-every 25 --log-every 25 \
+            --checkpoint-out checkpoints/chat.resume.npz \
+            --output "checkpoints/chat_${PRESET}.npz" 2>&1 | tee train.log
+      - name: 上传断点（供下一段接力）
+        if: ${{ steps.plan.outputs.done < inputs.target_steps }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: chat-relay-resume-${{ inputs.preset }}
+          path: checkpoints/chat.resume.npz
+          retention-days: 1
+          if-no-files-found: error
+      - name: 上传模型与日志
+        if: ${{ steps.plan.outputs.done < inputs.target_steps }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: chat-relay-model-${{ inputs.preset }}-${{ steps.plan.outputs.target }}
+          path: |
+            checkpoints/chat_${{ inputs.preset }}.npz
+            train.log
+          retention-days: 7
+          if-no-files-found: warn
+      - name: 提示下一段
+        run: |
+          echo "下一段填写：resume_run_id=${{ github.run_id }}"
+          echo "注意：CI 检出不含 CrossWOZ 语料，词表口径与本地模型不同，产物不可混用。"
