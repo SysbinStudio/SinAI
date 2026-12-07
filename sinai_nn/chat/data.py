@@ -113,6 +113,8 @@ BASE_KNOWLEDGE = [
     ("一年有多少天", "一年通常有 365 天，闰年有 366 天。"),
     ("一周有几天", "一周有七天。"),
     ("光速是多少", "光速约为每秒 30 万公里，精确值是 299792458 米每秒。"),
+    ("地球的卫星是什么", "地球的天然卫星是月球。"),
+    ("牛顿第一定律是什么", "牛顿第一定律又称惯性定律：物体在不受外力时保持静止或匀速直线运动。"),
 ]
 
 
@@ -128,7 +130,9 @@ def _load_external_knowledge():
         return []
     with open(_CROSSWOZ_KNOWLEDGE_PATH, encoding="utf-8") as handle:
         pairs = json.load(handle)
-    return [tuple(pair) for pair in pairs if len(pair[1].strip()) >= 6]
+    # 「木星。」「皮肤。」这类短答是准确答案，不能因为字数少就丢掉。
+    # 检索端的主题 bigram 门禁已经能挡住泛化蹭题，这里放宽到 2 字。
+    return [tuple(pair) for pair in pairs if len(pair[1].strip()) >= 2]
 
 
 EXTERNAL_CORPUS = _load_external_corpus()
@@ -229,13 +233,16 @@ class KnowledgeRetriever:
             score += 0.35 * len(q_grams & question_grams) / max(len(q_grams | question_grams), 1)
             scored.append((score, question, answer, is_base))
         scored.sort(key=lambda item: item[0], reverse=True)
-        # 内置知识命中就用内置的，避免外部语料的模板相似度抢答
-        for allow_base in (True, False):
-            hits = [item for item in scored
-                    if item[0] >= self.threshold and item[3] == allow_base]
-            if hits:
-                return [(score, question, answer) for score, question, answer, _ in hits[:top_k]]
-        return []
+        # 内置条目在前列才有资格"优先"：防止 CrossWOZ 模板相似度高时抢答，
+        # 但不能让低分内置条目无条件压制高分外部条目（如蒸馏出的准确短答）。
+        qualified = [item for item in scored if item[0] >= self.threshold]
+        if not qualified:
+            return []
+        best_score = qualified[0][0]
+        preferred = [item for item in qualified
+                     if item[3] and item[0] >= best_score * 0.75]
+        chosen = preferred or qualified
+        return [(score, question, answer) for score, question, answer, _ in chosen[:top_k]]
 
 
 def build_corpus_ids(tokenizer):
