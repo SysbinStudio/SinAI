@@ -278,7 +278,30 @@ print(resp.choices[0].message.content)            # 注入背景给出的答案
 
 自定义端点同样支持：`POST /api/ask` 和 `/api/reason` 加 `{"instruction": "..."}` 即可。
 
-错误统一返回 `{"error":{"code":"...","message":"..."}}`，含 400 参数错、401 鉴权失败、404 未知路径、413 请求体过大、500 服务内部错。安全边界：请求体 ≤64KB、问题 ≤2000 字、推理串行化避免共享随机状态竞争；**它只是应用层的 HTTP 服务，没有做速率限制、HTTPS 或请求隔离，真要公网长期部署请放在 Nginx/网关后面**。实现见 `api_server.py`，端到端测试 `tests/test_api.py`（含提示词注入，注入假 engine 不加载真实模型）。
+错误统一返回 `{"error":{"code":"...","message":"..."}}`，含 400 参数错、401 鉴权失败、403 无管理权限、404 未知路径、413 请求体过大、429 创建过频、500 服务内部错。安全边界：请求体 ≤64KB、问题 ≤2000 字、推理串行化避免共享随机状态竞争；**它只是应用层的 HTTP 服务，没有做 HTTPS 或请求隔离，真要公网长期部署请放在 Nginx/网关后面**。实现见 `api_server.py`，端到端测试 `tests/test_api.py`（含提示词注入，注入假 engine 不加载真实模型）。
+
+### API Key 自助创建与控制台网页
+
+用户可以自己创建 Key 来调用接口，不必共享主 token。启动服务后打开：
+
+```
+http://127.0.0.1:8765/console
+```
+
+是一个参考 api.deepseek.com 风格的单页控制台：创建 Key、复制（完整 Key 只显示这一次）、刷新脱敏列表、撤销 Key。创建接口无需鉴权，列表和撤销需要 `--token` 主密钥（页面里填一次即可）。另附 `web/newkey.php`：放到任意 PHP 服务器目录、把顶部 `$SINAI_API` 指向 API 地址，用户即可通过表单自助领 Key（服务端转发，不暴露 API 地址）。
+
+端点：
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| POST | `/api/newkey` | 无需 | `{"name":"我的应用","note":"可选"}` → 返回 `key`（只此一次）、`masked`、`created` |
+| GET | `/api/keys` | 主 token | 脱敏列表：`{"count":1,"keys":[...]}` |
+| POST | `/api/revoke` | 主 token | `{"name":"..."}` 撤销，旧 Key 立即失效 |
+| GET | `/console` | 无需 | Key 管理网页 |
+
+鉴权规则：主 token 与有效用户 Key 都能调用 `/api/ask`、`/api/reason`、`/v1/chat/completions`；只有主 token 能列/删 Key。Key 以 `sk-sinai-` 开头，只把 SHA-256 哈希写入 `data/api_keys.json`（已 gitignore），明文仅在创建响应里出现一次；重启服务仍然有效。
+
+防护：名称 1~40 字、总量 ≤100、同一 IP 每分钟最多创建 5 个（超出返回 429）。这些是应用层轻量限制，**挡不住蓄意攻击**；公网部署务必加网关鉴权/HTTPS，并给 PHP 页加登录。测试见 `tests/test_keys.py`（临时目录 + 假 engine，不加载真实模型）。
 
 ---
 
@@ -373,7 +396,11 @@ SinAI/
 │       ├── web.py               # 轻量 Web 检索（纯标准库 + 缓存）
 │       ├── reasoning.py         # 思维链：问题分类 / 证据打分 / 答案抽取
 │       ├── cot.py               # 自言自语思考链：蒸馏样本示范 + 轨迹渲染
-│       └── prompt.py            # 提示词注入：system/instruction 解析与证据注入
+│       ├── prompt.py            # 提示词注入：system/instruction 解析与证据注入
+│       └── keys.py              # API Key 存储：哈希落盘 / 创建 / 校验 / 撤销
+├── web/
+│   ├── console.html             # Key 管理网页（DeepSeek 风格，/console 提供）
+│   └── newkey.php               # 单文件 PHP：表单自助创建 Key
 ├── docs/
 │   └── index.php                # 单文件文档系统（外部 JSON 配置）
 └── tests/
@@ -385,6 +412,7 @@ SinAI/
     ├── test_reasoning.py        # 推理链（假搜索器，不依赖外网）
     ├── test_prompt.py           # 提示词注入与自言自语思考链
     ├── test_api.py              # HTTP API 与 OpenAI 兼容端点（假 engine）
+    ├── test_keys.py             # API Key 存储与创建/列表/撤销端点
     ├── test_distill.py          # 蒸馏脚本（离线假 API）
     ├── test_resume.py           # 断点续训与优雅停止
     └── test_backend.py          # CuPy 后端路由（假 GPU 模拟）

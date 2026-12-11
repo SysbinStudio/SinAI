@@ -5,6 +5,8 @@
 ## Unreleased
 
 ### Added
+- API Key 自助创建：`POST /api/newkey` 无需鉴权即可领 Key（名称校验、每 IP 限流、总量上限），用户 Key 可调用问答端点，主 token 独占列表/撤销管理；Key 只存 SHA-256 哈希于 `data/api_keys.json`（gitignore），明文仅创建时返回一次。
+- DeepSeek 风格控制台网页 `web/console.html`（服务 `GET /console` 提供）与单文件 `web/newkey.php`，用户可自助创建、复制、查看脱敏列表、撤销 Key。
 - 自言自语式思考链：推理轨迹渲染成第一人称内心独白（默认），窗口 `/cot on|off` 切换；CLI `chat.py reason --monologue`；API `think_aloud` 或 `sinai-reason` 走 OpenAI 风格的 `message.reasoning_content`。
 - 思考链蒸馏 `distill_cot.py`：用 DeepSeek thinking 模式产出「问题 → reasoning_content → 答案」样本库 `data/distilled_cot.json`（gitignore）；相似问题借一段 DS 思路做风格示范，`sinai_nn/chat/cot.py` 负责匹配与渲染，不拿蒸馏答案冒充检索结果。
 - 提示词注入：OpenAI 端点的 `system` 消息、自定义端点的 `instruction` 字段现在真正生效——实质背景作为高权重证据参与作答，角色套话只当角色；「一步一步思考」「简洁」「详细」等行为开关自动切换推理与生成长度。
@@ -26,6 +28,7 @@
 - 对话窗口 banner 增加 `[计算]` 标注。
 
 ### Fixed
+- 提示词注入不再把整段 system 提示词回显成答案：`parse_instruction` 把「你是…助手 / 使用工具前 / 用中文回答」等行为约束归为角色设定而非背景知识；注入前校验问题有无实词，「s」这类空输入直接给追问短句。
 - 知识库检索要求主题 bigram 重叠，挡掉「python是什么？」→「车型是#CX」这类误命中。
 - `/reason` 对闲聊句不再搜同名电影；整句只命中同名网页标题时放弃作答。
 - 「几个 / 几」识别为事实类问题，高频常识走内置表而非不可靠的 Bing 召回。

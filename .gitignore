@@ -3,6 +3,10 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 
+# 本机打包备份，体积很大，不入库
+SinAI.zip
+SinAI (2).zip
+
 # 本地数据与训练产物不入库，用 prepare_crosswoz.py / train 命令重建
 checkpoints/
 data/crosswoz/train.json.zip
@@ -13,6 +17,8 @@ data/*.log
 data/chat_history.json
 data/chat_settings.json
 data/training_curves.html
+# API Key 仓库（只存哈希，仍属本地凭证数据，不入库）
+data/api_keys.json
 # DeepSeek 蒸馏生成的问答对（本地数据，确认后再合并进知识库）
 data/distilled_knowledge.json
 # DeepSeek 思考链蒸馏样本库（本地数据，体积大、含思考 token）
