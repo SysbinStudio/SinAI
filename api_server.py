@@ -1,0 +1,321 @@
+"""SinAI HTTP API：把对话能力暴露给外部程序。
+
+只依赖标准库 + NumPy，复用 chat.py 的 build_answer 和 reasoning.reason。
+模型在启动时加载一次，所有请求共享，不重复读 100MB 权重。
+
+启动：
+    python api_server.py --model checkpoints/chat_balanced.npz
+    python api_server.py --no-web                       # /api/reason 默认只查离线知识库
+    python api_server.py --host 0.0.0.0 --port 8000 --token 你的密钥 --cors-origin '*'
+
+端点：
+    GET  /health        健康检查（模型、设备、知识库条数）
+    GET  /              接口说明
+    POST /api/ask       混合应答：算式 → 知识库 → 生成
+    POST /api/reason    思维链推理（可带 Web 检索）
+    OPTIONS *           CORS 预检
+
+安全默认值：只监听 127.0.0.1、无 token 时仅本机可用、请求体 ≤64KB、
+问题 ≤2000 字、推理线程串行化避免共享 RNG 竞争。要对外网开放必须显式
+指定 --host 0.0.0.0，强烈建议同时设置 --token。
+"""
+
+import argparse
+import hmac
+import json
+import os
+import sys
+import threading
+import traceback
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from chat import build_answer
+from sinai_nn.backend import device_name, set_device
+from sinai_nn.chat import KNOWLEDGE, KnowledgeRetriever, load_chat_model
+from sinai_nn.chat.reasoning import reason
+from sinai_nn.paths import project_path
+
+DEFAULT_MODEL = project_path("checkpoints", "chat_balanced.npz")
+MAX_BODY = 64 * 1024
+MAX_QUESTION = 2000
+TOKEN_ENV = "SINAI_API_TOKEN"
+TOKEN_HEADER = "Authorization"
+
+
+class ApiEngine:
+    """持有模型与检索器，把 CLI 的应答逻辑包成可注入的服务对象。"""
+
+    def __init__(self, model, tokenizer, retriever, model_path, web_default=True):
+        self.model = model
+        self.tokenizer = tokenizer
+        self.retriever = retriever
+        self.model_path = model_path
+        self.web_default = web_default
+        self.lock = threading.Lock()
+
+    def health(self):
+        return {
+            "status": "ok",
+            "model": os.path.basename(self.model_path),
+            "device": device_name(),
+            "vocab_size": self.tokenizer.vocab_size,
+            "knowledge_entries": len(KNOWLEDGE),
+        }
+
+    def ask(self, question, temperature=0.8, seed=42, max_new=30):
+        with self.lock:
+            parts = build_answer(question, self.model, self.tokenizer,
+                                 self.retriever, temperature=temperature,
+                                 seed=seed, max_new=max_new)
+        return _format_ask(question, parts)
+
+    def reason(self, question, use_web=None):
+        if use_web is None:
+            use_web = self.web_default
+        with self.lock:
+            answer, trace = reason(question, use_web=use_web)
+        return {
+            "question": question,
+            "answer": answer,
+            "trace": [{"step": step, "detail": detail} for step, detail in trace],
+        }
+
+
+def _format_ask(question, parts):
+    return {
+        "question": question,
+        "parts": [{"source": source, "text": text} for source, text in parts],
+        "answer": "\n".join(f"[{source}] {text}" for source, text in parts),
+    }
+
+
+def make_handler(engine, token="", cors_origin=""):
+    """构造请求处理器类；engine / token / CORS 通过闭包注入，便于测试。"""
+    expected_token = (token or "").strip()
+    allow_origin = (cors_origin or "").strip()
+
+    class ApiHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        server_version = "SinAI-API/1.0"
+
+        def log_message(self, fmt, *args):
+            # 精简访问日志，避免刷屏但仍可追溯
+            sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
+
+        # ---------- 响应工具 ----------
+        def _send(self, status, payload, extra_headers=None):
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            if allow_origin:
+                self.send_header("Access-Control-Allow-Origin", allow_origin)
+                self.send_header("Vary", "Origin")
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+                self.send_header("Access-Control-Allow-Headers",
+                                 "Content-Type, " + TOKEN_HEADER)
+            for key, value in (extra_headers or {}).items():
+                self.send_header(key, value)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _error(self, status, code, message):
+            self._send(status, {"error": {"code": code, "message": message}})
+
+        def _authorized(self):
+            if not expected_token:
+                return True
+            supplied = self.headers.get(TOKEN_HEADER, "")
+            prefix = "Bearer "
+            if supplied.startswith(prefix):
+                supplied = supplied[len(prefix):]
+            return hmac.compare_digest(supplied.strip(), expected_token)
+
+        def _read_json(self):
+            raw_len = self.headers.get("Content-Length")
+            if raw_len is None:
+                raise _BadRequest("缺少 Content-Length")
+            try:
+                length = int(raw_len)
+            except ValueError:
+                raise _BadRequest("Content-Length 不是整数")
+            if length <= 0:
+                raise _BadRequest("请求体为空")
+            if length > MAX_BODY:
+                raise _TooLarge(f"请求体超过 {MAX_BODY} 字节")
+            raw = self.rfile.read(length)
+            try:
+                data = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                raise _BadRequest("请求体不是合法 UTF-8 JSON")
+            if not isinstance(data, dict):
+                raise _BadRequest("请求体必须是 JSON 对象")
+            return data
+
+        # ---------- 路由 ----------
+        def do_OPTIONS(self):
+            self._send_no_body(204)
+
+        def _send_no_body(self, status):
+            self.send_response(status)
+            self.send_header("Content-Length", "0")
+            if allow_origin:
+                self.send_header("Access-Control-Allow-Origin", allow_origin)
+                self.send_header("Vary", "Origin")
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+                self.send_header("Access-Control-Allow-Headers",
+                                 "Content-Type, " + TOKEN_HEADER)
+            self.end_headers()
+
+        def do_GET(self):
+            path = self.path.split("?", 1)[0].rstrip("/") or "/"
+            if not self._authorized():
+                return self._error(401, "unauthorized", "缺少或错误的 API token")
+            if path == "/health":
+                return self._send(200, engine.health())
+            if path == "/":
+                return self._send(200, {
+                    "name": "SinAI API",
+                    "endpoints": {
+                        "GET /health": "健康检查",
+                        "POST /api/ask": '{"question": "...", "temperature": 0.8, "max_new": 30, "seed": 42}',
+                        "POST /api/reason": '{"question": "...", "use_web": true}',
+                    },
+                })
+            return self._error(404, "not_found", "未知路径")
+
+        def do_POST(self):
+            path = self.path.split("?", 1)[0].rstrip("/")
+            if not self._authorized():
+                return self._error(401, "unauthorized", "缺少或错误的 API token")
+            if path not in ("/api/ask", "/api/reason"):
+                return self._error(404, "not_found", "未知路径")
+            try:
+                data = self._read_json()
+                question = _require_question(data)
+                if path == "/api/ask":
+                    temperature = _number(data, "temperature", 0.8, 0.1, 2.0)
+                    max_new = _integer(data, "max_new", 30, 1, 200)
+                    seed = _integer(data, "seed", 42, 0, 2 ** 31 - 1)
+                    result = engine.ask(question, temperature=temperature,
+                                        seed=seed, max_new=max_new)
+                else:
+                    use_web = _boolean(data, "use_web",
+                                       getattr(engine, "web_default", True))
+                    result = engine.reason(question, use_web=use_web)
+                return self._send(200, result)
+            except _BadRequest as exc:
+                return self._error(400, "bad_request", str(exc))
+            except _TooLarge as exc:
+                return self._error(413, "payload_too_large", str(exc))
+            except Exception as exc:  # 不把堆栈泄露给客户端
+                traceback.print_exc()
+                return self._error(500, "internal_error",
+                                   f"{type(exc).__name__}: {exc}")
+
+    return ApiHandler
+
+
+class _BadRequest(ValueError):
+    pass
+
+
+class _TooLarge(ValueError):
+    pass
+
+
+def _require_question(data):
+    value = data.get("question")
+    if not isinstance(value, str) or not value.strip():
+        raise _BadRequest("question 必须是非空字符串")
+    value = value.strip()
+    if len(value) > MAX_QUESTION:
+        raise _BadRequest(f"question 超过 {MAX_QUESTION} 字")
+    return value
+
+
+def _number(data, key, default, low, high):
+    value = data.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise _BadRequest(f"{key} 必须是数字")
+    if not low <= value <= high:
+        raise _BadRequest(f"{key} 需在 {low} 到 {high} 之间")
+    return float(value)
+
+
+def _integer(data, key, default, low, high):
+    value = data.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise _BadRequest(f"{key} 必须是整数")
+    if not low <= value <= high:
+        raise _BadRequest(f"{key} 需在 {low} 到 {high} 之间")
+    return value
+
+
+def _boolean(data, key, default):
+    value = data.get(key, default)
+    if not isinstance(value, bool):
+        raise _BadRequest(f"{key} 必须是 true 或 false")
+    return value
+
+
+def build_engine(model_path, device="cpu", web_default=True):
+    if device == "gpu":
+        set_device("gpu")
+    if not os.path.exists(model_path):
+        raise FileNotFoundError(f"模型文件不存在：{model_path}；先用 chat.py train 训练")
+    model, tokenizer = load_chat_model(model_path)
+    return ApiEngine(model, tokenizer, KnowledgeRetriever(), model_path,
+                     web_default=web_default)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="SinAI HTTP API 服务")
+    parser.add_argument("--model", default=DEFAULT_MODEL, help="对话模型 .npz 路径")
+    parser.add_argument("--host", default="127.0.0.1",
+                        help="监听地址；对外网开放用 0.0.0.0（建议配合 --token）")
+    parser.add_argument("--port", type=int, default=8000, help="监听端口")
+    parser.add_argument("--token", default=os.environ.get(TOKEN_ENV, ""),
+                        help=f"API token；也可设环境变量 {TOKEN_ENV}。留空则无鉴权")
+    parser.add_argument("--cors-origin", default="",
+                        help="CORS 允许来源，如 '*' 或 'https://example.com'；默认关闭")
+    parser.add_argument("--device", choices=["cpu", "gpu"], default="cpu",
+                        help="计算设备；gpu 需装 CuPy")
+    parser.add_argument("--no-web", action="store_true",
+                        help="/api/reason 默认不联网，只用离线知识库（请求可用 use_web=true 覆盖）")
+    args = parser.parse_args(argv)
+
+    if not 1 <= args.port <= 65535:
+        parser.error("--port 需在 1 到 65535 之间")
+    public = args.host not in ("127.0.0.1", "localhost", "::1")
+    if public and not args.token.strip():
+        print("警告：监听非本机地址且未设置 token，任何人都能调用本服务。",
+              file=sys.stderr)
+        print(f"      建议设置环境变量 {TOKEN_ENV} 或加 --token。", file=sys.stderr)
+
+    print(f"正在加载模型 {args.model} …")
+    try:
+        engine = build_engine(args.model, args.device, web_default=not args.no_web)
+    except (FileNotFoundError, RuntimeError) as exc:
+        print(f"启动失败：{exc}", file=sys.stderr)
+        return 2
+
+    handler = make_handler(engine, token=args.token, cors_origin=args.cors_origin)
+    server = ThreadingHTTPServer((args.host, args.port), handler)
+    server.daemon_threads = True
+    auth = "已启用" if args.token.strip() else "未启用（仅建议本机使用）"
+    print(f"SinAI API 已启动：http://{args.host}:{args.port}")
+    print(f"设备 {device_name()}；鉴权 {auth}；CORS "
+          f"{args.cors_origin or '关闭'}")
+    print("GET /health 看状态；POST /api/ask 或 /api/reason 提问；Ctrl+C 停止")
+    try:
+        server.serve_forever(poll_interval=0.5)
+    except KeyboardInterrupt:
+        print("\n正在停止…")
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -38,7 +38,14 @@ python chat.py train --steps 1200
 python chat_window.py
 # Windows 也可双击 start_chat.bat（脚本里的 Python 路径按本机改一下）
 
-# 测试
+# —— HTTP API（让别的程序调用小AI）——
+python api_server.py               # 默认只监听 127.0.0.1:8000
+curl http://127.0.0.1:8000/health
+
+# —— 模型规模 ——
+python -c "from sinai_nn.chat.config import list_presets; list_presets()"
+
+# 全部测试：解析梯度 vs 数值梯度、训练、规模配置、窗口逻辑
 python -m unittest discover -s tests -v
 ```
 
@@ -180,6 +187,49 @@ python chat.py reason "用了什么框架" --no-web
 想去掉"爬 HTML"这件事，可改用官方搜索 API（Bing Web Search / Brave Search 等），但需要 API key，会破坏"只装 numpy、零配置就能跑"的初衷。这个取舍目前选了后者。
 
 **边界**：这是流程上的推理，不是模型真的"想明白了"。答案质量取决于检索结果；每条 Web 答案都附来源链接，请自行核对。
+
+### HTTP API：对外提供服务
+
+`api_server.py` 把对话能力包成 HTTP 服务，别的程序（网页、脚本、别的语言）都能调用。只依赖标准库 + NumPy，模型启动时加载一次，不会每个请求重读权重。
+
+```bash
+python api_server.py                          # 默认 127.0.0.1:8000，无鉴权
+python api_server.py --port 9000 --no-web     # 换端口；推理默认不联网
+# 对外网开放：必须显式指定 host，强烈建议加 token
+python api_server.py --host 0.0.0.0 --port 8000 --token 我的密钥 \
+  --cors-origin 'https://example.com'
+```
+
+token 也可放环境变量 `SINAI_API_TOKEN`，命令行请求带 `Authorization: Bearer 我的密钥`。默认监听 `127.0.0.1`、不设 CORS；监听非本机地址且没 token 时会在启动时告警。
+
+端点：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/health` | 模型名、设备、词表大小、知识库条数 |
+| GET | `/` | 接口说明 |
+| POST | `/api/ask` | 混合应答：算式直算 → 知识库 → 生成接话 |
+| POST | `/api/reason` | 思维链推理，返回答案与逐步轨迹 |
+
+请求与响应示例（Windows PowerShell 用 `Invoke-RestMethod`，或任意语言的 HTTP 客户端）：
+
+```bash
+curl -s http://127.0.0.1:8000/api/ask \
+  -H 'Content-Type: application/json' \
+  -d '{"question":"北京是中国的首都吗"}'
+# {"question":"北京是中国的首都吗","parts":[{"source":"知识库","text":"北京是中国的首都。"}],"answer":"[知识库] 北京是中国的首都。"}
+
+curl -s http://127.0.0.1:8000/api/reason \
+  -H 'Content-Type: application/json' \
+  -d '{"question":"水的化学式是什么","use_web":false}'
+# {"question":"...","answer":"水的化学式是 H2O，由两个氢原子和一个氧原子组成。","trace":[{"step":"理解","detail":"..."},...]}
+```
+
+`/api/ask` 可选 `temperature`（0.1~2.0）、`max_new`（1~200）、`seed`；`/api/reason` 可选 `use_web`（默认 `true`，设 `false` 只用离线知识库）。推理会做 Web 检索，比问答慢。
+
+错误统一返回 `{"error":{"code":"...","message":"..."}}`，含 400 参数错、401 鉴权失败、404 未知路径、413 请求体过大、500 服务内部错。安全边界：请求体 ≤64KB、问题 ≤2000 字、推理串行化避免共享随机状态竞争；**它只是应用层的 HTTP 服务，没有做速率限制、HTTPS 或请求隔离，真要公网长期部署请放在 Nginx/网关后面**。实现见 `api_server.py`，端到端测试 `tests/test_api.py`（13 项，注入假 engine 不加载真实模型）。
+
+---
 
 ## 在 VS Code 里跑不起来？
 
