@@ -8,12 +8,21 @@
     python api_server.py --no-web                       # /api/reason 默认只查离线知识库
     python api_server.py --host 0.0.0.0 --port 8000 --token 你的密钥 --cors-origin '*'
 
-端点：
+端点（自定义）：
     GET  /health        健康检查（模型、设备、知识库条数）
     GET  /              接口说明
     POST /api/ask       混合应答：算式 → 知识库 → 生成
     POST /api/reason    思维链推理（可带 Web 检索）
     OPTIONS *           CORS 预检
+
+端点（OpenAI 兼容，供 SDK / Cursor / LangChain 直接接入）：
+    GET  /v1/models             模型列表（sinai-chat / sinai-reason）
+    POST /v1/chat/completions   标准 chat 请求，支持 stream=true 的 SSE 流式
+
+OpenAI 端点是协议适配层：messages 取最后一条 user 内容当问题；
+model=sinai-reason 时改用思维链推理；usage 的 token 数按字符级模型的
+字符数计（本项目 token 就是单个字符）。流式是整段答案生成后分块下发，
+不是逐 token 实时生成。
 
 安全默认值：只监听 127.0.0.1、无 token 时仅本机可用、请求体 ≤64KB、
 问题 ≤2000 字、推理线程串行化避免共享 RNG 竞争。要对外网开放必须显式
@@ -26,7 +35,9 @@ import json
 import os
 import sys
 import threading
+import time
 import traceback
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from chat import build_answer
@@ -78,6 +89,45 @@ class ApiEngine:
             "question": question,
             "answer": answer,
             "trace": [{"step": step, "detail": detail} for step, detail in trace],
+        }
+
+    def models(self):
+        now = int(time.time())
+        return {
+            "object": "list",
+            "data": [
+                {"id": "sinai-chat", "object": "model", "created": now,
+                 "owned_by": "sinai"},
+                {"id": "sinai-reason", "object": "model", "created": now,
+                 "owned_by": "sinai"},
+            ],
+        }
+
+    def chat_completion(self, question, model="sinai-chat", temperature=0.8,
+                        seed=42, max_tokens=30, use_web=None):
+        """构造 OpenAI chat.completion 响应体。"""
+        if "reason" in (model or "").lower():
+            answer = self.reason(question, use_web=use_web)["answer"] or "（没有找到可靠证据）"
+        else:
+            parts = self.ask(question, temperature=temperature, seed=seed,
+                             max_new=max_tokens)["parts"]
+            # OpenAI 的 content 是纯文本，不带 [来源] 标注；来源仍可从自定义端点拿到
+            answer = "\n".join(part["text"] for part in parts) or "（没想好怎么接）"
+        prompt_tokens = len(question)
+        completion_tokens = len(answer)
+        return {
+            "id": "chatcmpl-" + uuid.uuid4().hex[:12],
+            "object": "chat.completion",
+            "created": int(time.time()),
+            "model": model or "sinai-chat",
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": answer},
+                "finish_reason": "stop",
+            }],
+            "usage": {"prompt_tokens": prompt_tokens,
+                      "completion_tokens": completion_tokens,
+                      "total_tokens": prompt_tokens + completion_tokens},
         }
 
 
@@ -167,12 +217,29 @@ def make_handler(engine, token="", cors_origin=""):
                                  "Content-Type, " + TOKEN_HEADER)
             self.end_headers()
 
+        def _send_stream(self, frames):
+            """SSE 流式响应：逐帧写出后关闭连接，让客户端读到 EOF。"""
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "close")
+            if allow_origin:
+                self.send_header("Access-Control-Allow-Origin", allow_origin)
+                self.send_header("Vary", "Origin")
+            self.end_headers()
+            for frame in frames:
+                self.wfile.write(frame)
+                self.wfile.flush()
+            self.close_connection = True
+
         def do_GET(self):
             path = self.path.split("?", 1)[0].rstrip("/") or "/"
             if not self._authorized():
                 return self._error(401, "unauthorized", "缺少或错误的 API token")
             if path == "/health":
                 return self._send(200, engine.health())
+            if path == "/v1/models":
+                return self._send(200, engine.models())
             if path == "/":
                 return self._send(200, {
                     "name": "SinAI API",
@@ -180,6 +247,8 @@ def make_handler(engine, token="", cors_origin=""):
                         "GET /health": "健康检查",
                         "POST /api/ask": '{"question": "...", "temperature": 0.8, "max_new": 30, "seed": 42}',
                         "POST /api/reason": '{"question": "...", "use_web": true}',
+                        "GET /v1/models": "OpenAI 兼容：模型列表",
+                        "POST /v1/chat/completions": "OpenAI 兼容：chat 请求（支持 stream）",
                     },
                 })
             return self._error(404, "not_found", "未知路径")
@@ -188,10 +257,30 @@ def make_handler(engine, token="", cors_origin=""):
             path = self.path.split("?", 1)[0].rstrip("/")
             if not self._authorized():
                 return self._error(401, "unauthorized", "缺少或错误的 API token")
-            if path not in ("/api/ask", "/api/reason"):
+            allowed = ("/api/ask", "/api/reason", "/v1/chat/completions")
+            if path not in allowed:
                 return self._error(404, "not_found", "未知路径")
             try:
                 data = self._read_json()
+                if path == "/v1/chat/completions":
+                    question = _extract_messages(data)
+                    model = data.get("model", "sinai-chat")
+                    if not isinstance(model, str) or not model.strip():
+                        raise _BadRequest("model 必须是非空字符串")
+                    # OpenAI 默认 temperature=1、max_tokens=4096；本项目上限更小，收敛到合法区间
+                    temperature = min(_openai_number(data, "temperature", 1.0, 0.0, 2.0), 2.0)
+                    max_tokens = min(_integer(data, "max_tokens", 200, 1, 100000), 200)
+                    seed = _integer(data, "seed", 42, 0, 2 ** 31 - 1)
+                    use_web = _boolean(data, "use_web",
+                                       getattr(engine, "web_default", True))
+                    response = engine.chat_completion(
+                        question, model=model.strip(),
+                        temperature=max(0.1, temperature), seed=seed,
+                        max_tokens=max_tokens, use_web=use_web)
+                    if _boolean(data, "stream", False):
+                        return self._send_stream(_stream_chunks(response))
+                    return self._send(200, response)
+
                 question = _require_question(data)
                 if path == "/api/ask":
                     temperature = _number(data, "temperature", 0.8, 0.1, 2.0)
@@ -257,6 +346,57 @@ def _boolean(data, key, default):
     if not isinstance(value, bool):
         raise _BadRequest(f"{key} 必须是 true 或 false")
     return value
+
+
+def _extract_messages(data):
+    """从 OpenAI messages 里取最后一条 user 的 content 当问题。"""
+    messages = data.get("messages")
+    if not isinstance(messages, list) or not messages:
+        raise _BadRequest("messages 必须是非空数组")
+    question = None
+    for item in messages:
+        if not isinstance(item, dict):
+            continue
+        if item.get("role") == "user" and isinstance(item.get("content"), str):
+            question = item["content"].strip()
+    if not question:
+        raise _BadRequest("messages 里缺少非空的 user 内容")
+    if len(question) > MAX_QUESTION:
+        raise _BadRequest(f"问题超过 {MAX_QUESTION} 字")
+    return question
+
+
+def _openai_number(data, key, default, low, high):
+    value = data.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise _BadRequest(f"{key} 必须是数字")
+    if not low <= value <= high:
+        raise _BadRequest(f"{key} 需在 {low} 到 {high} 之间")
+    return float(value)
+
+
+def _sse_frame(payload):
+    return ("data: " + json.dumps(payload, ensure_ascii=False) + "\n\n").encode("utf-8")
+
+
+def _stream_chunks(response, chunk_size=8):
+    """把完整回答切成增量帧：先发 role，再按字符分块，最后 finish_reason。"""
+    base = {key: response[key] for key in ("id", "created", "model")}
+    first = dict(base, object="chat.completion.chunk",
+                 choices=[{"index": 0, "delta": {"role": "assistant", "content": ""},
+                           "finish_reason": None}])
+    yield _sse_frame(first)
+    content = response["choices"][0]["message"]["content"]
+    for start in range(0, len(content), chunk_size):
+        piece = content[start:start + chunk_size]
+        frame = dict(base, object="chat.completion.chunk",
+                     choices=[{"index": 0, "delta": {"content": piece},
+                               "finish_reason": None}])
+        yield _sse_frame(frame)
+    last = dict(base, object="chat.completion.chunk",
+                choices=[{"index": 0, "delta": {}, "finish_reason": "stop"}])
+    yield _sse_frame(last)
+    yield b"data: [DONE]\n\n"
 
 
 def build_engine(model_path, device="cpu", web_default=True):

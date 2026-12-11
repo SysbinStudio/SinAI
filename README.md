@@ -210,6 +210,8 @@ token 也可放环境变量 `SINAI_API_TOKEN`，命令行请求带 `Authorizatio
 | GET | `/` | 接口说明 |
 | POST | `/api/ask` | 混合应答：算式直算 → 知识库 → 生成接话 |
 | POST | `/api/reason` | 思维链推理，返回答案与逐步轨迹 |
+| GET | `/v1/models` | OpenAI 兼容：模型列表 |
+| POST | `/v1/chat/completions` | OpenAI 兼容：chat 请求（支持 `stream`） |
 
 请求与响应示例（Windows PowerShell 用 `Invoke-RestMethod`，或任意语言的 HTTP 客户端）：
 
@@ -227,7 +229,33 @@ curl -s http://127.0.0.1:8000/api/reason \
 
 `/api/ask` 可选 `temperature`（0.1~2.0）、`max_new`（1~200）、`seed`；`/api/reason` 可选 `use_web`（默认 `true`，设 `false` 只用离线知识库）。推理会做 Web 检索，比问答慢。
 
-错误统一返回 `{"error":{"code":"...","message":"..."}}`，含 400 参数错、401 鉴权失败、404 未知路径、413 请求体过大、500 服务内部错。安全边界：请求体 ≤64KB、问题 ≤2000 字、推理串行化避免共享随机状态竞争；**它只是应用层的 HTTP 服务，没有做速率限制、HTTPS 或请求隔离，真要公网长期部署请放在 Nginx/网关后面**。实现见 `api_server.py`，端到端测试 `tests/test_api.py`（13 项，注入假 engine 不加载真实模型）。
+**OpenAI 兼容**：同一服务还暴露了 `GET /v1/models` 和 `POST /v1/chat/completions`，标准 OpenAI 客户端改个 `base_url` 就能接：
+
+```python
+from openai import OpenAI
+client = OpenAI(base_url="http://127.0.0.1:8000/v1", api_key="unused")  # 配了 --token 就填那个
+resp = client.chat.completions.create(
+    model="sinai-chat",
+    messages=[{"role": "user", "content": "北京是中国的首都吗"}],
+)
+print(resp.choices[0].message.content)
+```
+
+```bash
+curl -s http://127.0.0.1:8000/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"sinai-chat","messages":[{"role":"user","content":"你好"}],"stream":true}'
+```
+
+协议细节：
+- `model` 支持 `sinai-chat`（混合应答）和 `sinai-reason`（思维链推理，可带 `use_web` 字段）；名字里含 `reason` 就走推理。
+- `messages` 取**最后一条 user 内容**当问题，system/assistant 历史不参与（模型没有多轮状态）。
+- 支持 `temperature`、`max_tokens`（超过 200 自动收敛到 200）、`seed`、`stream`（SSE，帧格式 `chat.completion.chunk`，末尾 `data: [DONE]`）。
+- `usage` 的 token 数按**字符数**计——本项目是字符级模型，token 就是单个字符，与 OpenAI 的 BPE token 不是一回事，别拿它对账计费。
+- 流式是**整段答案生成完后按字符分块下发**，不是逐 token 实时生成；首字延迟就是完整生成耗时。
+- `functions` / `tools` / `response_format` 等高级字段不处理（静默忽略），不要把本项目当真大模型用。
+
+错误统一返回 `{"error":{"code":"...","message":"..."}}`，含 400 参数错、401 鉴权失败、404 未知路径、413 请求体过大、500 服务内部错。安全边界：请求体 ≤64KB、问题 ≤2000 字、推理串行化避免共享随机状态竞争；**它只是应用层的 HTTP 服务，没有做速率限制、HTTPS 或请求隔离，真要公网长期部署请放在 Nginx/网关后面**。实现见 `api_server.py`，端到端测试 `tests/test_api.py`（20 项，注入假 engine 不加载真实模型）。
 
 ---
 
