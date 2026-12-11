@@ -5,6 +5,9 @@
 ## Unreleased
 
 ### Added
+- 自言自语式思考链：推理轨迹渲染成第一人称内心独白（默认），窗口 `/cot on|off` 切换；CLI `chat.py reason --monologue`；API `think_aloud` 或 `sinai-reason` 走 OpenAI 风格的 `message.reasoning_content`。
+- 思考链蒸馏 `distill_cot.py`：用 DeepSeek thinking 模式产出「问题 → reasoning_content → 答案」样本库 `data/distilled_cot.json`（gitignore）；相似问题借一段 DS 思路做风格示范，`sinai_nn/chat/cot.py` 负责匹配与渲染，不拿蒸馏答案冒充检索结果。
+- 提示词注入：OpenAI 端点的 `system` 消息、自定义端点的 `instruction` 字段现在真正生效——实质背景作为高权重证据参与作答，角色套话只当角色；「一步一步思考」「简洁」「详细」等行为开关自动切换推理与生成长度。
 - 训练结束恢复原始 loss 最低点权重（而不是最后一步），断点新增 `bp{i}` 快照与 `best_raw` 字段；可选 `--early-stop-patience N` 早停，默认关闭（单步 loss 噪声会在真正最低点前误停）。
 - `plot_training.py`：从断点 history 生成 Loss / PPL 交互曲线（单文件 HTML，可导出 SVG），零新增依赖。
 - 算式直接计算：AST 白名单解析，不执行任意代码；`1+1`、`sqrt(9)+1`、中文问法和全角符号均可识别，回复标 `[计算]`。

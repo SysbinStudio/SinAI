@@ -15,6 +15,10 @@ data/chat_settings.json
 data/training_curves.html
 # DeepSeek 蒸馏生成的问答对（本地数据，确认后再合并进知识库）
 data/distilled_knowledge.json
+# DeepSeek 思考链蒸馏样本库（本地数据，体积大、含思考 token）
+data/distilled_cot.json
+data/distilled_cot_zh_backup.json
+data/distilled_cot_clean*.json
 
 # Web 检索缓存（联网推理时生成）
 data/web_cache/

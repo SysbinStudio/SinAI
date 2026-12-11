@@ -325,9 +325,12 @@ def score_evidence(query, evidence):
     overlap = len(question_grams & snippet_grams)
     title_bonus = len(question_grams & title_grams) * 0.15
     offline_bonus = 0.45 if evidence.get("source") == "offline" else 0.0
+    # 用户在 system / instruction 里注入的背景，作为可信来源参与排序
+    injected_bonus = 0.5 if evidence.get("source") == "instruction" else 0.0
     user_url_bonus = 0.3 if evidence.get("source") == "url" else 0.0
     return ((overlap + title_bonus) / max(len(question_grams), 1)
-            + offline_bonus + user_url_bonus + _source_trust(evidence.get("url", "")))
+            + offline_bonus + injected_bonus + user_url_bonus
+            + _source_trust(evidence.get("url", "")))
 
 
 def _split_sentences(text):
@@ -376,12 +379,14 @@ def extract_answer(query, evidence):
     question_grams = _bigrams(query)
     candidates = []
     for item in evidence:
-        # 离线知识库的答案本身就是完整可信的回答，不做逐句切分，
+        # 离线知识库 / 用户注入的背景本身就是完整可信的回答，不做逐句切分，
         # 避免「只依赖 NumPy…」这类承接句因不含问题关键词被判 0 分。
-        if item.get("source") == "offline":
+        if item.get("source") in ("offline", "instruction"):
             answer = item.get("snippet", "").strip()
             if answer:
-                candidates.append((2.0, answer, ""))
+                # 用户明确注入的背景优先级最高，不能被 bigram 蹭到的领域条目压下去
+                base = 5.0 if item.get("source") == "instruction" else 2.0
+                candidates.append((base, answer, ""))
             continue
         for sentence in _split_sentences(item.get("snippet", ""))[:5]:
             if any(marker in sentence for marker in _ANSWER_EXCLUDE):
@@ -408,13 +413,17 @@ def extract_answer(query, evidence):
 
 
 def reason(query, web_searcher=web_search, max_evidence=5, use_web=True,
-           context=None, url_fetcher=fetch_url):
+           context=None, url_fetcher=fetch_url, instruction=None):
     """执行思维链，返回 ``(answer, trace)``。
 
     ``trace`` 是 ``[("步骤名", "说明"), ...]``，便于窗口里逐行展示。
     ``web_searcher`` / ``url_fetcher`` 可注入，便于测试时离线替身；``context``
-    是最近对话文本，用于把「它多少钱」这类承接句补成可检索的问题。
+    是最近对话文本，用于把「它多少钱」这类承接句补成可检索的问题；
+    ``instruction`` 是 system/用户注入的提示词，其中实质内容会作为
+    「用户提供的背景」高权重证据参与作答。
     """
+    from .prompt import inject_into_evidence, parse_instruction
+
     query = (query or "").strip()
     trace = []
     if not query:
@@ -449,6 +458,12 @@ def reason(query, web_searcher=web_search, max_evidence=5, use_web=True,
 
     # 用户给的 URL：先按安全规则读取，作为高权重证据。URL 本身不当检索词。
     evidence = []
+    # system / instruction 注入的背景：作为高权重证据参与作答（提示词注入）
+    if instruction:
+        parsed = parse_instruction(instruction)
+        if parsed["knowledge"]:
+            evidence = inject_into_evidence(evidence, instruction)
+            trace.append(("理解", "已注入用户提供的背景知识"))
     url_match = _URL_RE.search(query)
     if url_match and url_fetcher is not None:
         target = url_match.group(0)
@@ -525,7 +540,7 @@ def reason(query, web_searcher=web_search, max_evidence=5, use_web=True,
     # 离线知识库的「标题」就是问题本身，用户给的网页同理，不能误杀。
     query_key = _title_key(query)
     title_echoes = [item for item in top
-                    if item.get("source") not in ("offline", "url")
+                    if item.get("source") not in ("offline", "url", "instruction")
                     and _title_key(item.get("title", "")) == query_key]
     if query_key and question_type == "开放" and title_echoes and len(title_echoes) == len(top):
         trace.append(("筛选", "只命中同名标题，不像真实问题，放弃作答"))

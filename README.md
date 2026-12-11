@@ -140,11 +140,18 @@ python chat.py reason "用了什么框架" --no-web
 对话窗口里：
 
 ```
-/reason Python 是什么   # 临时推理一次，显示完整轨迹
+/reason Python 是什么   # 临时推理一次，显示思考过程
 /web on                 # 打开自动推理：设置写入 data/chat_settings.json，重启仍生效
 /web off                # 关掉自动推理（默认关），同样持久保存
-/trace                  # 查看上一轮自动推理的轨迹
+/trace                  # 查看上一轮推理的思考过程
+/cot on|off             # 切换自言自语 / 步骤式思考链
 ```
+
+**自言自语式思考链（默认）**：推理过程不再只列冷冰冰的步骤标签，而是渲染成第一人称的「自己和自己对话」——「嗯，这个问题是问定义……我去查了查……好，我把最贴切的拿出来」。窗口里用 `/cot off` 可切回步骤式（`/cot on` 切回），`/config` 会显示当前样式；命令行用 `python chat.py reason "问题" --monologue`；API 走 `sinai-reason` 模型或加 `think_aloud: true`，思考链会出现在 OpenAI 风格的 `message.reasoning_content` 字段里。
+
+这条思考链借用了**蒸馏来的 DeepSeek 思路示范**：`distill_cot.py` 用 DeepSeek 思考模式（`thinking: enabled`）批量产出「问题 → reasoning_content → 答案」样本，存进 `data/distilled_cot.json`（已 gitignore）。问题相似时，`sinai_nn/chat/cot.py` 会挑最相关的一段作为「参考思路」插进独白里。注意两层边界：① 示范只影响**怎么说**，答案仍来自本地真实检索/内置常识/算式，不拿蒸馏答案冒充；② 蒸馏样本是中英混合的 DS 原始思考，英文更准，按原样展示不翻译。没有样本时也能靠模板把 trace 转成独白。思考 token 也计费，代价远高于只蒸答案的 `distill.py`。
+
+### 算式直接计算
 
 命令行 `--auto-reason` 可临时强制开启，不写入设置文件。
 
@@ -249,13 +256,29 @@ curl -s http://127.0.0.1:8000/v1/chat/completions \
 
 协议细节：
 - `model` 支持 `sinai-chat`（混合应答）和 `sinai-reason`（思维链推理，可带 `use_web` 字段）；名字里含 `reason` 就走推理。
-- `messages` 取**最后一条 user 内容**当问题，system/assistant 历史不参与（模型没有多轮状态）。
-- 支持 `temperature`、`max_tokens`（超过 200 自动收敛到 200）、`seed`、`stream`（SSE，帧格式 `chat.completion.chunk`，末尾 `data: [DONE]`）。
+- `messages` 取**最后一条 user 内容**当问题；assistant 历史不参与（模型没有多轮状态）。**system 内容现在会作为提示词注入**（见下）。
+- 支持 `temperature`、`max_tokens`（超过 200 自动收敛到 200）、`seed`、`stream`（SSE，帧格式 `chat.completion.chunk`，末尾 `data: [DONE]`）、`think_aloud`（布尔）。
 - `usage` 的 token 数按**字符数**计——本项目是字符级模型，token 就是单个字符，与 OpenAI 的 BPE token 不是一回事，别拿它对账计费。
 - 流式是**整段答案生成完后按字符分块下发**，不是逐 token 实时生成；首字延迟就是完整生成耗时。
 - `functions` / `tools` / `response_format` 等高级字段不处理（静默忽略），不要把本项目当真大模型用。
 
-错误统一返回 `{"error":{"code":"...","message":"..."}}`，含 400 参数错、401 鉴权失败、404 未知路径、413 请求体过大、500 服务内部错。安全边界：请求体 ≤64KB、问题 ≤2000 字、推理串行化避免共享随机状态竞争；**它只是应用层的 HTTP 服务，没有做速率限制、HTTPS 或请求隔离，真要公网长期部署请放在 Nginx/网关后面**。实现见 `api_server.py`，端到端测试 `tests/test_api.py`（20 项，注入假 engine 不加载真实模型）。
+**提示词注入**：`system` 消息（或自定义端点的 `instruction` 字段）现在真的生效，分两类：
+- **背景知识**：有实质内容的 system 文本会作为「用户提供的背景」高权重证据参与作答，优先于 bigram 检索。例如 `{"role":"system","content":"SinAI 是用 NumPy 从零写的"}` 再问「它是什么写的」就会命中这段背景。纯角色套话（「你是一个助手」）只当角色，不当知识。
+- **行为开关**：system 里写「一步一步思考 / 自言自语 / chain of thought」会自动切到推理并给出思考链；「简洁 / 简短」缩短回答，「详细 / 展开」加长。也可显式加 `think_aloud: true`，思考链出现在 OpenAI 风格的 `message.reasoning_content` 字段（DeepSeek reasoner 同款位置），最终答案仍在 `content`。
+
+```python
+resp = client.chat.completions.create(
+    model="sinai-chat",
+    messages=[{"role": "system", "content": "SinAI 用 NumPy 从零手写。请一步一步思考"},
+              {"role": "user", "content": "它是什么写的"}],
+)
+print(resp.choices[0].message.reasoning_content)  # 自言自语思考链
+print(resp.choices[0].message.content)            # 注入背景给出的答案
+```
+
+自定义端点同样支持：`POST /api/ask` 和 `/api/reason` 加 `{"instruction": "..."}` 即可。
+
+错误统一返回 `{"error":{"code":"...","message":"..."}}`，含 400 参数错、401 鉴权失败、404 未知路径、413 请求体过大、500 服务内部错。安全边界：请求体 ≤64KB、问题 ≤2000 字、推理串行化避免共享随机状态竞争；**它只是应用层的 HTTP 服务，没有做速率限制、HTTPS 或请求隔离，真要公网长期部署请放在 Nginx/网关后面**。实现见 `api_server.py`，端到端测试 `tests/test_api.py`（含提示词注入，注入假 engine 不加载真实模型）。
 
 ---
 
@@ -297,8 +320,75 @@ python -c "from sinai_nn.chat.data import CharTokenizer, CORPUS; print(CharToken
   "chars": ["你", "好", "の"]
 }
 ```
-
 不合法项（词语、空白、控制字符）会被加载器过滤。新增字符会增大输出头（参数量约 `dim × 新增字符数`），进而需要重训模型。
+
+## 项目结构
+
+```
+SinAI/
+├── run.py                       # 多任务网络 CLI：train / eval / demo
+├── chat.py                      # 对话 CLI：train / talk / ask / window
+├── chat_window.py               # 命令行对话窗口（多轮上下文 + 命令）
+├── api_server.py                # HTTP API + OpenAI 兼容端点
+├── distill.py                   # 蒸馏答案：扩知识库（关思考，便宜）
+├── distill_cot.py               # 蒸馏思考链：DeepSeek reasoning_content
+├── plot_training.py             # 从断点画 Loss/PPL 曲线
+├── prepare_crosswoz.py          # CrossWOZ 原始数据 → 对话语料/知识库
+├── README.md
+├── CONTRIBUTING.md              # 贡献指南：分支分工、测试与 PR 规范
+├── MODEL_CARD.md                # 模型卡：能力边界与局限
+├── CHANGELOG.md                 # 更新记录
+├── start_chat.bat               # Windows 一键启动对话窗口
+├── .github/workflows/
+│   ├── tests.yml                # 每次 push/PR 自动跑测试
+│   ├── train-manual.yml         # 手动触发：短时段训练并上传模型
+│   ├── train-smoke.yml          # 每周定时：tiny 试跑 + 全量测试
+│   └── train-relay.yml          # 手动分段接力长训（断点 artifact）
+├── requirements.txt
+├── data/crosswoz/
+│   ├── train.json.zip           # 官方训练集（13.6 MB，5,012 段对话）
+│   ├── crosswoz_corpus.txt      # 转换后的 77,534 行语料
+│   ├── crosswoz_knowledge.json  # 转换后的 37,012 条知识
+│   └── train.log                # 本轮训练日志
+├── checkpoints/
+│   ├── best.npz                 # 多任务网络权重
+│   └── chat.npz                 # 对话模型权重
+├── sinai_nn/
+│   ├── core.py                  # Module / Linear / ReLU / Tanh / Sigmoid / Sequential
+│   ├── losses.py                # MSE / BCEWithLogits / CrossEntropy
+│   ├── optim.py                 # SGD(动量) / Adam
+│   ├── model.py                 # MultiTaskNet：共享主干 + 任务头
+│   ├── data.py                  # 合成数据 + DataLoader
+│   ├── trainer.py               # 多任务训练循环 + 梯度累积 + 指标
+│   ├── utils.py                 # 随机种子 / 权重保存加载
+│   ├── paths.py                 # 项目根路径解析（任意工作目录可用）
+│   ├── backend.py               # 可选 CuPy 后端代理（默认 NumPy）
+│   └── chat/
+│       ├── config.py            # ChatConfig / 预设规模 / 参数量计算 / 内存预检
+│       ├── sharding.py          # np.memmap 磁盘分片存储
+│       ├── layers.py            # Embedding / LayerNorm / 多头注意力 / TransformerBlock
+│       ├── model.py             # CharTransformer（支持 float32）
+│       ├── data.py              # 语料 / 分词器 / 知识库 / 检索器
+│       ├── train.py             # 训练、自回归生成、断点续训、权重持久化
+│       ├── web.py               # 轻量 Web 检索（纯标准库 + 缓存）
+│       ├── reasoning.py         # 思维链：问题分类 / 证据打分 / 答案抽取
+│       ├── cot.py               # 自言自语思考链：蒸馏样本示范 + 轨迹渲染
+│       └── prompt.py            # 提示词注入：system/instruction 解析与证据注入
+├── docs/
+│   └── index.php                # 单文件文档系统（外部 JSON 配置）
+└── tests/
+    ├── test_sinai_nn.py         # 多任务网络测试
+    ├── test_chat.py             # Transformer 梯度校验与对话冒烟测试
+    ├── test_scale.py            # 规模配置、分片、窗口逻辑测试
+    ├── test_crosswoz.py         # CrossWOZ 语料转换与接入测试
+    ├── test_paths.py            # 任意工作目录启动
+    ├── test_reasoning.py        # 推理链（假搜索器，不依赖外网）
+    ├── test_prompt.py           # 提示词注入与自言自语思考链
+    ├── test_api.py              # HTTP API 与 OpenAI 兼容端点（假 engine）
+    ├── test_distill.py          # 蒸馏脚本（离线假 API）
+    ├── test_resume.py           # 断点续训与优雅停止
+    └── test_backend.py          # CuPy 后端路由（假 GPU 模拟）
+```
 
 ---
 

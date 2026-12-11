@@ -54,9 +54,19 @@ def command_train(args):
     print("试一句：", generate(model, tokenizer, "你好", temperature=0.8, seed=args.seed))
 
 
-def build_answer(query, model, tokenizer, retriever, temperature=0.8, seed=None, max_new=30):
-    """混合应答：算式直算 → 查知识库 → 生成模型接话。返回 [(来源, 内容), ...]。"""
+def build_answer(query, model, tokenizer, retriever, temperature=0.8, seed=None,
+                 max_new=30, instruction=None):
+    """混合应答：算式直算 → 查知识库 → 生成模型接话。返回 [(来源, 内容), ...]。
+
+    ``instruction`` 是 system/用户注入的提示词：实质背景作为知识命中，
+    简洁/详细偏好调整生成长度。
+    """
+    from sinai_nn.chat.prompt import adjust_max_new, parse_instruction
+
     answer = []
+    parsed = parse_instruction(instruction) if instruction else {}
+    max_new = adjust_max_new(max_new, instruction) if instruction else max_new
+
     calc_answer, expression, calc_error = try_calculate(query)
     if expression:
         return [("计算", calc_error or f"{expression} = {calc_answer}")]
@@ -65,6 +75,10 @@ def build_answer(query, model, tokenizer, retriever, temperature=0.8, seed=None,
     common = common_sense_answer(query)
     if common:
         return [("知识库", common)]
+
+    # 提示词注入：system 里的实质背景优先于 bigram 检索（用户明确提供，可信）
+    if parsed.get("knowledge"):
+        return [("注入", parsed["knowledge"])]
 
     hits = retriever.retrieve(query)
     if hits and is_reliable_hit(query, hits[0][0]):
@@ -103,7 +117,13 @@ def command_reason(args):
     """思维链推理：拆解问题 → 检索网页 → 综合作答。"""
     set_seed(args.seed)
     answer, trace = reason(args.question, use_web=not args.no_web)
-    if args.show_trace:
+    if getattr(args, "monologue", False):
+        # DS 式自言自语：把真实轨迹渲染成第一人称思考，借蒸馏样本做风格示范
+        from sinai_nn.chat.cot import build_monologue
+        print("思考过程：")
+        print(build_monologue(args.question, trace))
+        print()
+    elif args.show_trace:
         print("推理轨迹：")
         print(format_trace(trace))
         print()
@@ -226,6 +246,8 @@ def main():
     p_reason = sub.add_parser("reason", help="思维链 + Web 检索推理")
     p_reason.add_argument("question", help="要推理的问题")
     p_reason.add_argument("--show-trace", action="store_true", help="显示推理轨迹")
+    p_reason.add_argument("--monologue", action="store_true",
+                          help="用自言自语式思考链展示（借蒸馏的 DeepSeek 思路做示范）")
     p_reason.add_argument("--no-web", action="store_true", help="只用离线知识库")
     p_reason.add_argument("--seed", type=int, default=42)
     p_reason.set_defaults(func=command_reason)
