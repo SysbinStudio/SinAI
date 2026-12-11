@@ -8,7 +8,7 @@ from sinai_nn.chat import (
     generate, load_chat_model, save_chat_model, train_chat_model,
 )
 from sinai_nn.chat.data import (
-    CORPUS, greeting_reply, is_latin_heavy, retrieve_chat_reply,
+    CORPUS, common_sense_answer, greeting_reply, is_latin_heavy, retrieve_chat_reply,
 )
 from sinai_nn.backend import device_name, is_gpu_available, set_device
 from sinai_nn.chat.config import get_preset, list_presets
@@ -60,6 +60,11 @@ def build_answer(query, model, tokenizer, retriever, temperature=0.8, seed=None,
     calc_answer, expression, calc_error = try_calculate(query)
     if expression:
         return [("计算", calc_error or f"{expression} = {calc_answer}")]
+
+    # 内置常识/项目介绍优先于 bigram 检索：精确问法不该被长条目蹭掉
+    common = common_sense_answer(query)
+    if common:
+        return [("知识库", common)]
 
     hits = retriever.retrieve(query)
     if hits and is_reliable_hit(query, hits[0][0]):

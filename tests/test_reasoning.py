@@ -99,7 +99,8 @@ class TestEvidenceScoring(unittest.TestCase):
 
 class TestReasoningFlow(unittest.TestCase):
     def test_trace_structure(self):
-        answer, trace = reason("Python 是什么", web_searcher=fake_searcher)
+        # 用一个没有被内置常识收录的问题，确保走完整的拆解/检索/筛选流程
+        answer, trace = reason("量子计算的原理是什么", web_searcher=fake_searcher)
         steps = [step for step, _ in trace]
         self.assertIn("理解", steps)
         self.assertIn("拆解", steps)
@@ -199,6 +200,21 @@ class TestCommonSenseFallback(unittest.TestCase):
             answer = common_sense_answer(question)
             self.assertIn("SinAI", answer)
             self.assertIn("NumPy", answer)
+
+    def test_programming_common_sense_variants(self):
+        cases = {
+            "git 怎么提交代码": "git commit",
+            "for 循环怎么用": "for x in",
+            "python 怎么定义函数": "def",
+            "JSON 是什么": "数据交换格式",
+            "HTML 是什么": "标记语言",
+            "css 是什么": "样式",
+            "什么是 api": "接口",
+        }
+        for question, expected in cases.items():
+            answer = common_sense_answer(question)
+            self.assertIsNotNone(answer, question)
+            self.assertIn(expected, answer, question)
 
     def test_reason_uses_common_sense_without_web(self):
         def forbidden(*args, **kwargs):

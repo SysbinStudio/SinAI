@@ -113,9 +113,14 @@ class TestChatEndToEnd(unittest.TestCase):
 
     def test_retriever_rejects_generic_question_frame(self):
         retriever = KnowledgeRetriever()
-        # 「是什么 / 怎么样」只是问法，不能让无关主题蹭到 CrossWOZ 条目
+        # 「是什么 / 怎么样」只是问法，不能让无关主题蹭到 CrossWOZ 模板。
+        # 加入编程/英语语料后，「python是什么」「苹果是什么」应命中语义相关的
+        # 新条目（不再是空白），但绝不能答成酒店/景点/车型等领域模板。
+        crosswoz_markers = ("酒店", "景点", "餐馆", "票价", "车型", "卧室", "酒店")
         for query in ("python是什么？", "苹果是什么？", "天气怎么样？"):
-            self.assertFalse(retriever.retrieve(query), query)
+            for _, _, answer in retriever.retrieve(query, top_k=3):
+                self.assertFalse(any(marker in answer for marker in crosswoz_markers),
+                                 f"{query} 命中了 CrossWOZ 模板：{answer}")
             self.assertIsNone(retrieve_chat_reply(query), query)
         hits = retriever.retrieve("车型是什么？")
         self.assertTrue(hits)
