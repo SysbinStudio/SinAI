@@ -61,7 +61,9 @@ def build_answer(query, model, tokenizer, retriever, temperature=0.8, seed=None,
     ``instruction`` 是 system/用户注入的提示词：实质背景作为知识命中，
     简洁/详细偏好调整生成长度。
     """
-    from sinai_nn.chat.prompt import adjust_max_new, parse_instruction
+    from sinai_nn.chat.prompt import (
+        adjust_max_new, has_substantive_query, injection_relevant, parse_instruction,
+    )
 
     answer = []
     parsed = parse_instruction(instruction) if instruction else {}
@@ -76,8 +78,10 @@ def build_answer(query, model, tokenizer, retriever, temperature=0.8, seed=None,
     if common:
         return [("知识库", common)]
 
-    # 提示词注入：system 里的实质背景优先于 bigram 检索（用户明确提供，可信）
-    if parsed.get("knowledge"):
+    # 提示词注入：system 里的实质背景优先于 bigram 检索（用户明确提供，可信）。
+    # 但问题本身要有可回答的实词；像「s」这种空问题不能把背景整段回显，
+    # 否则用户一设提示词就会觉得「只会回答提示词」。
+    if parsed.get("knowledge") and injection_relevant(query, parsed["knowledge"]):
         return [("注入", parsed["knowledge"])]
 
     hits = retriever.retrieve(query)
@@ -91,6 +95,11 @@ def build_answer(query, model, tokenizer, retriever, temperature=0.8, seed=None,
         return [("语料", greeting)]
     if is_latin_heavy(query):
         return [("语料", "我主要用中文对话。试试「你好」，或者问我这个项目本身的问题。")]
+
+    # 「s」「?」这类没有实词的输入交给生成模型只会拼出碎片或报错，
+    # 直接给一句追问，别让它看起来像在复读 system 提示词。
+    if not has_substantive_query(query):
+        return [("语料", "你好像只发了个别字符，把想问的问题说完整一点我再回答。")]
 
     # 小模型容易吐 EOS 或拼出碎片，换几个种子和温度再试
     generated = ""

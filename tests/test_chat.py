@@ -189,6 +189,19 @@ class TestOutOfDistributionInput(unittest.TestCase):
         parts = build_answer("hello", None, None, EmptyRetriever())
         self.assertEqual(parts, [("语料", "你好呀有什么可以帮你的吗")])
 
+    def test_build_answer_does_not_echo_instruction_on_empty_query(self):
+        """system 提示词里的行为规范不能被当成答案回显。"""
+        class EmptyRetriever:
+            def retrieve(self, query):
+                return []
+
+        system = ("你是一个谨慎的编程助手 使用工具前先简要说明意图 "
+                  "只能访问工作区内的文件 修改文件前要清楚说明将改动什么 用中文回答")
+        parts = build_answer("s", None, None, EmptyRetriever(), instruction=system)
+        joined = "".join(text for _, text in parts)
+        self.assertNotIn("编程助手", joined)
+        self.assertNotIn("工作区", joined)
+
 
 class TestConversationMemory(unittest.TestCase):
     def test_compact_keeps_recent_and_summarizes_old(self):

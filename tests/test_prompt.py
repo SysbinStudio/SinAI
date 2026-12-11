@@ -20,6 +20,23 @@ class TestParseInstruction(unittest.TestCase):
         parsed = prompt.parse_instruction("SinAI 用 NumPy 从零写的")
         self.assertIn("NumPy", parsed["knowledge"])
 
+    def test_behavior_rules_are_not_knowledge(self):
+        # 一整段用空格分隔的 system 提示词（无标点）不该被当成背景知识，
+        # 否则用户设完提示词后问「s」也会把整段回显成答案。
+        text = ("你是一个谨慎的编程助手 使用工具前先简要说明意图 "
+                "只能访问工作区内的文件 修改文件前要清楚说明将改动什么 用中文回答")
+        parsed = prompt.parse_instruction(text)
+        self.assertEqual(parsed["knowledge"], "")
+        self.assertIn("编程助手", parsed["persona"])
+
+    def test_injection_relevant(self):
+        fact = "SinAI 用 NumPy 从零写的"
+        self.assertFalse(prompt.injection_relevant("s", fact))
+        self.assertFalse(prompt.injection_relevant("它是什么", fact))
+        self.assertTrue(prompt.injection_relevant("它是什么写的", fact))
+        self.assertTrue(prompt.injection_relevant("NumPy", fact))
+        self.assertTrue(prompt.injection_relevant("Python 是什么", fact))
+
     def test_think_switch(self):
         self.assertTrue(prompt.parse_instruction("请一步一步思考")["think_aloud"])
         self.assertTrue(prompt.parse_instruction("show chain of thought")["think_aloud"])

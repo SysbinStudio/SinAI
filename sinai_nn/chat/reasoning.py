@@ -422,7 +422,7 @@ def reason(query, web_searcher=web_search, max_evidence=5, use_web=True,
     ``instruction`` 是 system/用户注入的提示词，其中实质内容会作为
     「用户提供的背景」高权重证据参与作答。
     """
-    from .prompt import inject_into_evidence, parse_instruction
+    from .prompt import inject_into_evidence, injection_relevant, parse_instruction
 
     query = (query or "").strip()
     trace = []
@@ -461,7 +461,7 @@ def reason(query, web_searcher=web_search, max_evidence=5, use_web=True,
     # system / instruction 注入的背景：作为高权重证据参与作答（提示词注入）
     if instruction:
         parsed = parse_instruction(instruction)
-        if parsed["knowledge"]:
+        if parsed["knowledge"] and injection_relevant(query, parsed["knowledge"]):
             evidence = inject_into_evidence(evidence, instruction)
             trace.append(("理解", "已注入用户提供的背景知识"))
     url_match = _URL_RE.search(query)

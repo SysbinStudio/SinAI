@@ -29,6 +29,41 @@ _ROLE_ONLY = re.compile(
     re.I,
 )
 
+# 角色设定 / 行为规范句：描述助手「应该怎么表現」，不是可作答的事实。
+# 这类句子绝不能当背景知识注入——否则用户一旦设了 system 提示词，
+# 问「s」「你好」之类都会被整段回显成答案（见 build_answer 的注入分支）。
+_BEHAVIOR_MARKERS = (
+    "你是", "请扮演", "你现在是", "你的角色是", "作为一个", "作为一",
+    "使用工具", "只能", "不要", "必须", "请先", "先简要", "清楚说明",
+    "用中文回答", "用英文回答", "请注意", "遵守", "遵循",
+)
+
+# 问句里的填充词：判断注入背景是否与问题相关时先剥掉，
+# 避免「它是什么」靠「什么」蹭到任意含「什么」的提示词。
+_QUERY_FILLER = (
+    "是什么", "什么是", "什么叫", "为什么", "怎么样", "怎么", "如何",
+    "哪里", "多少", "请问", "一下", "吗", "呢", "吧", "啊",
+)
+
+
+def has_substantive_query(query, min_core=2):
+    """问题去掉疑问填充词后是否还有可回答的实词（如「s」「?」判 False）。"""
+    core = (query or "").strip()
+    for word in _QUERY_FILLER:
+        core = core.replace(word, " ")
+    core = re.sub(r"[\s?？!！,，。、~～]+", "", core)
+    return len(core) >= min_core
+
+
+def injection_relevant(query, knowledge, min_core=2):
+    """问题是否有足够实质内容，值得用注入背景作答。
+
+    只挡「s」「?」这类去掉疑问填充词后几乎没有实词的输入——它们没有
+    可回答的对象，把背景整段回显出来只会像复读提示词。有实词时仍信任
+    用户明确提供的背景（包含「它是什么写的」这类承接问法）。
+    """
+    return bool(knowledge) and has_substantive_query(query, min_core)
+
 
 def parse_instruction(text):
     """解析 system / instruction 文本，返回行为开关与注入知识。
@@ -67,6 +102,12 @@ def parse_instruction(text):
                 continue
             # 行为开关句（「请一步一步思考」「回答要简洁」）不是知识
             if any(word in sentence for word in _THINK_WORDS + _BRIEF_WORDS + _VERBOSE_WORDS):
+                continue
+            # 角色/行为约束（「你是…助手」「只能访问…」「用中文回答」）不是知识。
+            # 用户粘贴的整段 system 提示词常以空格分隔、没有标点，会被当成
+            # 一个大句子；这里按分句后逐句判定，命中即记 persona 而非知识。
+            if any(word in sentence for word in _BEHAVIOR_MARKERS):
+                result["persona"] = result["persona"] or sentence
                 continue
             knowledge_parts.append(sentence)
     result["knowledge"] = " ".join(knowledge_parts).strip()[:MAX_INSTRUCTION_CHARS]
