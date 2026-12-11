@@ -51,7 +51,7 @@ def parse_instruction(text):
     result["verbose"] = any(word in value for word in _VERBOSE_WORDS)
 
     # 逐行分类：角色句归 persona，其余有实质内容的归 knowledge
-    knowledge_lines = []
+    knowledge_parts = []
     for line in value.splitlines():
         line = line.strip()
         if not line:
@@ -59,11 +59,17 @@ def parse_instruction(text):
         if _ROLE_ONLY.match(line):
             result["persona"] = result["persona"] or line
             continue
-        knowledge_lines.append(line)
-    knowledge = " ".join(knowledge_lines).strip()
-    # 去掉常见的标签前缀，避免注入的答案带「背景：」这类字样
-    knowledge = re.sub(r"^(背景|补充|已知|记住|前提是|事实)[:：]\s*", "", knowledge)
-    result["knowledge"] = knowledge.strip()[:MAX_INSTRUCTION_CHARS]
+        # 去掉「背景：」这类标签前缀，再按句拆开
+        line = re.sub(r"^(背景|补充|已知|记住|前提是|事实)[:：]\s*", "", line)
+        for sentence in re.split(r"[。！!；;]+", line):
+            sentence = sentence.strip()
+            if not sentence:
+                continue
+            # 行为开关句（「请一步一步思考」「回答要简洁」）不是知识
+            if any(word in sentence for word in _THINK_WORDS + _BRIEF_WORDS + _VERBOSE_WORDS):
+                continue
+            knowledge_parts.append(sentence)
+    result["knowledge"] = " ".join(knowledge_parts).strip()[:MAX_INSTRUCTION_CHARS]
     return result
 
 
