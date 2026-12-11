@@ -204,6 +204,103 @@ class ApiTestCase(unittest.TestCase):
             urllib.request.urlopen(req, timeout=5)
         self.assertEqual(ctx.exception.code, 400)
 
+    # ---------- OpenAI 兼容端点 ----------
+    def test_models_endpoint(self):
+        self.start()
+        status, body, _ = self.request("/v1/models")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["object"], "list")
+        ids = [item["id"] for item in body["data"]]
+        self.assertIn("sinai-chat", ids)
+        self.assertIn("sinai-reason", ids)
+        self.assertTrue(all(item["object"] == "model" for item in body["data"]))
+
+    def test_chat_completions_basic(self):
+        self.start()
+        payload = {"model": "sinai-chat",
+                   "messages": [{"role": "system", "content": "你是助手"},
+                                {"role": "user", "content": "你好"}]}
+        status, body, _ = self.request("/v1/chat/completions", payload,
+                                       self.auth_headers())
+        self.assertEqual(status, 200)
+        self.assertEqual(body["object"], "chat.completion")
+        self.assertTrue(body["id"].startswith("chatcmpl-"))
+        self.assertEqual(body["model"], "sinai-chat")
+        choice = body["choices"][0]
+        self.assertEqual(choice["message"]["role"], "assistant")
+        self.assertIn("回答：你好", choice["message"]["content"])
+        self.assertEqual(choice["finish_reason"], "stop")
+        self.assertEqual(body["usage"]["prompt_tokens"], len("你好"))
+        self.assertEqual(body["usage"]["total_tokens"],
+                         body["usage"]["prompt_tokens"] + body["usage"]["completion_tokens"])
+
+    def test_chat_completions_uses_last_user_message(self):
+        self.start()
+        payload = {"messages": [{"role": "user", "content": "第一句"},
+                                {"role": "assistant", "content": "回答"},
+                                {"role": "user", "content": "最后一句"}]}
+        status, body, _ = self.request("/v1/chat/completions", payload,
+                                       self.auth_headers())
+        self.assertEqual(status, 200)
+        self.assertIn("回答：最后一句", body["choices"][0]["message"]["content"])
+
+    def test_chat_completions_reason_model(self):
+        self.start()
+        payload = {"model": "sinai-reason",
+                   "messages": [{"role": "user", "content": "素数是什么"}],
+                   "use_web": False}
+        status, body, _ = self.request("/v1/chat/completions", payload,
+                                       self.auth_headers())
+        self.assertEqual(status, 200)
+        self.assertEqual(body["choices"][0]["message"]["content"], "推理答案")
+        self.assertEqual(self.engine.calls[0][0], "reason")
+
+    def test_chat_completions_stream(self):
+        self.start()
+        payload = {"messages": [{"role": "user", "content": "你好"}],
+                   "stream": True}
+        req = urllib.request.Request(
+            self.base + "/v1/chat/completions",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers=self.auth_headers())
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertTrue(resp.headers.get("Content-Type", "").startswith("text/event-stream"))
+            raw = resp.read().decode("utf-8")
+        frames = [line[len("data: "):] for line in raw.splitlines()
+                  if line.startswith("data: ")]
+        self.assertEqual(frames[-1], "[DONE]")
+        chunks = [json.loads(frame) for frame in frames if frame != "[DONE]"]
+        self.assertTrue(any(chunk["object"] == "chat.completion.chunk" for chunk in chunks))
+        self.assertEqual(chunks[0]["choices"][0]["delta"]["role"], "assistant")
+        self.assertEqual(chunks[-1]["choices"][0]["finish_reason"], "stop")
+        content = "".join(chunk["choices"][0]["delta"].get("content", "")
+                          for chunk in chunks)
+        self.assertIn("回答：你好", content)
+
+    def test_chat_completions_validation(self):
+        self.start()
+        bad = [
+            {"messages": []},
+            {"messages": "不是数组"},
+            {"messages": [{"role": "assistant", "content": "没有 user"}]},
+            {"messages": [{"role": "user", "content": ""}]},
+            {"messages": [{"role": "user", "content": "x"}], "model": 123},
+            {"messages": [{"role": "user", "content": "x"}], "temperature": 3},
+            {"messages": [{"role": "user", "content": "x"}], "stream": "yes"},
+        ]
+        for payload in bad:
+            status, body, _ = self.request("/v1/chat/completions", payload,
+                                           self.auth_headers())
+            self.assertEqual(status, 400, payload)
+            self.assertEqual(body["error"]["code"], "bad_request")
+
+    def test_chat_completions_requires_token(self):
+        self.start(token="secret")
+        status, body, _ = self.request("/v1/chat/completions",
+                                       {"messages": [{"role": "user", "content": "x"}]})
+        self.assertEqual((status, body["error"]["code"]), (401, "unauthorized"))
+
 
 if __name__ == "__main__":
     unittest.main()
