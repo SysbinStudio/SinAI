@@ -11,9 +11,17 @@
 端点（自定义）：
     GET  /health        健康检查（模型、设备、知识库条数）
     GET  /              接口说明
-    POST /api/ask       混合应答：算式 → 知识库 → 生成
+    GET  /console       Key 管理网页（DeepSeek 控制台风格）
+    POST /api/newkey    自助创建 Key：{"name": "...", "note": "..."}（无需鉴权）
+    GET  /api/keys      列出 Key（脱敏，需主 token）
+    POST /api/revoke    撤销 Key：{"name": "..."}（需主 token）
+    POST /api/ask       混合应答：算式 → 知识库 → 生成（主 token 或用户 Key）
     POST /api/reason    思维链推理（可带 Web 检索）
     OPTIONS *           CORS 预检
+
+用户 Key 只存 SHA-256 哈希于 data/api_keys.json（gitignore），明文只在
+创建时返回一次；主 token（--token）始终是管理员凭证。创建接口开放但
+有名称校验、每 IP 限流、总量上限；公网部署请置于网关之后。
 
 端点（OpenAI 兼容，供 SDK / Cursor / LangChain 直接接入）：
     GET  /v1/models             模型列表（sinai-chat / sinai-reason）
@@ -159,10 +167,11 @@ def _format_ask(question, parts):
     }
 
 
-def make_handler(engine, token="", cors_origin=""):
-    """构造请求处理器类；engine / token / CORS 通过闭包注入，便于测试。"""
+def make_handler(engine, token="", cors_origin="", key_store=None):
+    """构造请求处理器类；engine / token / CORS / key_store 通过闭包注入，便于测试。"""
     expected_token = (token or "").strip()
     allow_origin = (cors_origin or "").strip()
+    keys = key_store
 
     class ApiHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -192,14 +201,33 @@ def make_handler(engine, token="", cors_origin=""):
         def _error(self, status, code, message):
             self._send(status, {"error": {"code": code, "message": message}})
 
-        def _authorized(self):
-            if not expected_token:
-                return True
+        def _supplied_token(self):
             supplied = self.headers.get(TOKEN_HEADER, "")
             prefix = "Bearer "
             if supplied.startswith(prefix):
                 supplied = supplied[len(prefix):]
-            return hmac.compare_digest(supplied.strip(), expected_token)
+            return supplied.strip()
+
+        def _authorized(self):
+            """问答端点：主 token 或任意有效用户 Key 都能调用。"""
+            if not expected_token and keys is None:
+                return True
+            supplied = self._supplied_token()
+            if expected_token and hmac.compare_digest(supplied, expected_token):
+                return True
+            if keys is not None and keys.is_valid(supplied):
+                return True
+            # 既没设主 token、又没有 keystore 里的 key 时，行为同旧的「无鉴权」
+            return not expected_token
+
+        def _is_admin(self):
+            """管理端点（列 Key / 撤销）：只认主 token，用户 Key 不行。"""
+            if not expected_token:
+                return True  # 本机无主 token 时默认放开
+            return hmac.compare_digest(self._supplied_token(), expected_token)
+
+        def _client_ip(self):
+            return self.client_address[0] if self.client_address else "unknown"
 
         def _read_json(self):
             raw_len = self.headers.get("Content-Length")
@@ -252,19 +280,43 @@ def make_handler(engine, token="", cors_origin=""):
                 self.wfile.flush()
             self.close_connection = True
 
+        def _send_html(self, content):
+            body = content.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            if allow_origin:
+                self.send_header("Access-Control-Allow-Origin", allow_origin)
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_GET(self):
             path = self.path.split("?", 1)[0].rstrip("/") or "/"
+            if path in ("/console", "/console/"):
+                return self._send_html(_load_console_page())
             if not self._authorized():
                 return self._error(401, "unauthorized", "缺少或错误的 API token")
             if path == "/health":
                 return self._send(200, engine.health())
             if path == "/v1/models":
                 return self._send(200, engine.models())
+            if path == "/api/keys":
+                if not self._is_admin():
+                    return self._error(403, "forbidden", "只有主 token 能查看 Key 列表")
+                if keys is None:
+                    return self._error(404, "not_found", "未启用 Key 管理")
+                return self._send(200, {"count": keys.count_active(),
+                                        "keys": keys.list_keys()})
             if path == "/":
                 return self._send(200, {
                     "name": "SinAI API",
+                    "console": "GET /console  打开 Key 管理网页",
                     "endpoints": {
                         "GET /health": "健康检查",
+                        "GET /console": "Key 管理网页（DeepSeek 风格）",
+                        "POST /api/newkey": '{"name": "我的应用", "note": "可选备注"}  自助创建 Key（无需鉴权）',
+                        "GET /api/keys": "列出 Key（脱敏，需主 token）",
+                        "POST /api/revoke": '{"name": "..."}  撤销 Key（需主 token）',
                         "POST /api/ask": '{"question": "...", "temperature": 0.8, "max_new": 30, "seed": 42}',
                         "POST /api/reason": '{"question": "...", "use_web": true}',
                         "GET /v1/models": "OpenAI 兼容：模型列表",
@@ -275,6 +327,54 @@ def make_handler(engine, token="", cors_origin=""):
 
         def do_POST(self):
             path = self.path.split("?", 1)[0].rstrip("/")
+
+            # 自助创建 Key：刻意不鉴权（用户要先能领 Key），限流在 KeyStore 内
+            if path == "/api/newkey":
+                if keys is None:
+                    return self._error(404, "not_found", "未启用 Key 管理")
+                try:
+                    data = self._read_json()
+                    name = data.get("name")
+                    note = data.get("note", "")
+                    if not isinstance(name, str):
+                        raise _BadRequest("name 必须是字符串")
+                    if not isinstance(note, str):
+                        raise _BadRequest("note 必须是字符串")
+                    plain, record = keys.create(name, ip=self._client_ip(), note=note)
+                    # 只回客户端该看的字段：哈希/来源 IP 属于内部数据
+                    result = {k: record[k] for k in
+                              ("name", "masked", "created", "note")}
+                    result["key"] = plain
+                    result["message"] = "请立即保存，完整 Key 只显示这一次"
+                    return self._send(200, result)
+                except ValueError as exc:
+                    return self._error(400, "bad_request", str(exc))
+                except PermissionError as exc:
+                    return self._error(429, "rate_limited", str(exc))
+                except _BadRequest as exc:
+                    return self._error(400, "bad_request", str(exc))
+                except _TooLarge as exc:
+                    return self._error(413, "payload_too_large", str(exc))
+
+            # 撤销 Key：管理员操作
+            if path == "/api/revoke":
+                if not self._authorized():
+                    return self._error(401, "unauthorized", "缺少或错误的 API token")
+                if not self._is_admin():
+                    return self._error(403, "forbidden", "只有主 token 能撤销 Key")
+                if keys is None:
+                    return self._error(404, "not_found", "未启用 Key 管理")
+                try:
+                    data = self._read_json()
+                    name = data.get("name")
+                    if not isinstance(name, str) or not name.strip():
+                        raise _BadRequest("name 必须是非空字符串")
+                    if not keys.revoke(name):
+                        return self._error(404, "not_found", "没有该名称的有效 Key")
+                    return self._send(200, {"name": name.strip(), "revoked": True})
+                except _BadRequest as exc:
+                    return self._error(400, "bad_request", str(exc))
+
             if not self._authorized():
                 return self._error(401, "unauthorized", "缺少或错误的 API token")
             allowed = ("/api/ask", "/api/reason", "/v1/chat/completions")
@@ -338,6 +438,17 @@ class _BadRequest(ValueError):
 
 class _TooLarge(ValueError):
     pass
+
+
+def _load_console_page():
+    """读取 Key 管理网页；缺文件时给一个简短提示页，不让服务崩。"""
+    page = project_path("web", "console.html")
+    try:
+        with open(page, "r", encoding="utf-8") as handle:
+            return handle.read()
+    except OSError:
+        return ("<!doctype html><meta charset='utf-8'><title>SinAI</title>"
+                "<h2>控制台页面缺失</h2><p>请确认 web/console.html 存在。</p>")
 
 
 def _require_question(data):
@@ -482,14 +593,17 @@ def main(argv=None):
         print(f"启动失败：{exc}", file=sys.stderr)
         return 2
 
-    handler = make_handler(engine, token=args.token, cors_origin=args.cors_origin)
+    from sinai_nn.chat.keys import KeyStore
+    key_store = KeyStore()
+    handler = make_handler(engine, token=args.token, cors_origin=args.cors_origin,
+                           key_store=key_store)
     server = ThreadingHTTPServer((args.host, args.port), handler)
     server.daemon_threads = True
     auth = "已启用" if args.token.strip() else "未启用（仅建议本机使用）"
     print(f"SinAI API 已启动：http://{args.host}:{args.port}")
     print(f"设备 {device_name()}；鉴权 {auth}；CORS "
           f"{args.cors_origin or '关闭'}")
-    print("GET /health 看状态；POST /api/ask 或 /api/reason 提问；Ctrl+C 停止")
+    print(f"打开 http://{args.host}:{args.port}/console 管理 API Key；Ctrl+C 停止")
     try:
         server.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:
