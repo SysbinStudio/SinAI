@@ -73,18 +73,18 @@ class ApiEngine:
             "knowledge_entries": len(KNOWLEDGE),
         }
 
-    def ask(self, question, temperature=0.8, seed=42, max_new=30):
+    def ask(self, question, temperature=0.8, seed=42, max_new=30, instruction=None):
         with self.lock:
             parts = build_answer(question, self.model, self.tokenizer,
                                  self.retriever, temperature=temperature,
-                                 seed=seed, max_new=max_new)
+                                 seed=seed, max_new=max_new, instruction=instruction)
         return _format_ask(question, parts)
 
-    def reason(self, question, use_web=None):
+    def reason(self, question, use_web=None, instruction=None):
         if use_web is None:
             use_web = self.web_default
         with self.lock:
-            answer, trace = reason(question, use_web=use_web)
+            answer, trace = reason(question, use_web=use_web, instruction=instruction)
         return {
             "question": question,
             "answer": answer,
@@ -104,17 +104,37 @@ class ApiEngine:
         }
 
     def chat_completion(self, question, model="sinai-chat", temperature=0.8,
-                        seed=42, max_tokens=30, use_web=None):
-        """构造 OpenAI chat.completion 响应体。"""
-        if "reason" in (model or "").lower():
-            answer = self.reason(question, use_web=use_web)["answer"] or "（没有找到可靠证据）"
+                        seed=42, max_tokens=30, use_web=None, instruction=None,
+                        think_aloud=False):
+        """构造 OpenAI chat.completion 响应体。
+
+        ``think_aloud`` 为真时，像 DeepSeek reasoner 那样把自言自语思考链
+        放进 ``message.reasoning_content``，最终答案仍在 ``content``。
+        """
+        from sinai_nn.chat.cot import build_monologue
+        from sinai_nn.chat.prompt import parse_instruction
+
+        parsed = parse_instruction(instruction) if instruction else {}
+        want_reason = (("reason" in (model or "").lower())
+                       or think_aloud or parsed.get("think_aloud"))
+        reasoning_content = None
+        if want_reason:
+            result = self.reason(question, use_web=use_web, instruction=instruction)
+            answer = result["answer"] or "（没有找到可靠证据）"
+            if think_aloud or parsed.get("think_aloud"):
+                # 把结构化 trace 还原成 [(step, detail)] 再渲染成第一人称独白
+                pairs = [(item["step"], item["detail"]) for item in result["trace"]]
+                reasoning_content = build_monologue(question, pairs)
         else:
             parts = self.ask(question, temperature=temperature, seed=seed,
-                             max_new=max_tokens)["parts"]
+                             max_new=max_tokens, instruction=instruction)["parts"]
             # OpenAI 的 content 是纯文本，不带 [来源] 标注；来源仍可从自定义端点拿到
             answer = "\n".join(part["text"] for part in parts) or "（没想好怎么接）"
-        prompt_tokens = len(question)
-        completion_tokens = len(answer)
+        prompt_tokens = len(question) + len(instruction or "")
+        completion_tokens = len(answer) + len(reasoning_content or "")
+        message = {"role": "assistant", "content": answer}
+        if reasoning_content is not None:
+            message["reasoning_content"] = reasoning_content
         return {
             "id": "chatcmpl-" + uuid.uuid4().hex[:12],
             "object": "chat.completion",
@@ -122,7 +142,7 @@ class ApiEngine:
             "model": model or "sinai-chat",
             "choices": [{
                 "index": 0,
-                "message": {"role": "assistant", "content": answer},
+                "message": message,
                 "finish_reason": "stop",
             }],
             "usage": {"prompt_tokens": prompt_tokens,
@@ -263,7 +283,7 @@ def make_handler(engine, token="", cors_origin=""):
             try:
                 data = self._read_json()
                 if path == "/v1/chat/completions":
-                    question = _extract_messages(data)
+                    question, instruction = _parse_messages(data)
                     model = data.get("model", "sinai-chat")
                     if not isinstance(model, str) or not model.strip():
                         raise _BadRequest("model 必须是非空字符串")
@@ -273,25 +293,32 @@ def make_handler(engine, token="", cors_origin=""):
                     seed = _integer(data, "seed", 42, 0, 2 ** 31 - 1)
                     use_web = _boolean(data, "use_web",
                                        getattr(engine, "web_default", True))
+                    think_aloud = _boolean(data, "think_aloud", False)
                     response = engine.chat_completion(
                         question, model=model.strip(),
                         temperature=max(0.1, temperature), seed=seed,
-                        max_tokens=max_tokens, use_web=use_web)
+                        max_tokens=max_tokens, use_web=use_web,
+                        instruction=instruction, think_aloud=think_aloud)
                     if _boolean(data, "stream", False):
                         return self._send_stream(_stream_chunks(response))
                     return self._send(200, response)
 
                 question = _require_question(data)
+                instruction = data.get("instruction", "")
+                if not isinstance(instruction, str):
+                    raise _BadRequest("instruction 必须是字符串")
                 if path == "/api/ask":
                     temperature = _number(data, "temperature", 0.8, 0.1, 2.0)
                     max_new = _integer(data, "max_new", 30, 1, 200)
                     seed = _integer(data, "seed", 42, 0, 2 ** 31 - 1)
                     result = engine.ask(question, temperature=temperature,
-                                        seed=seed, max_new=max_new)
+                                        seed=seed, max_new=max_new,
+                                        instruction=instruction)
                 else:
                     use_web = _boolean(data, "use_web",
                                        getattr(engine, "web_default", True))
-                    result = engine.reason(question, use_web=use_web)
+                    result = engine.reason(question, use_web=use_web,
+                                           instruction=instruction)
                 return self._send(200, result)
             except _BadRequest as exc:
                 return self._error(400, "bad_request", str(exc))
@@ -348,22 +375,37 @@ def _boolean(data, key, default):
     return value
 
 
-def _extract_messages(data):
-    """从 OpenAI messages 里取最后一条 user 的 content 当问题。"""
+def _parse_messages(data):
+    """解析 OpenAI messages，返回 ``(question, instruction)``。
+
+    - question：最后一条 user 内容；
+    - instruction：所有 system 内容拼起来（提示词注入入口）。
+    """
     messages = data.get("messages")
     if not isinstance(messages, list) or not messages:
         raise _BadRequest("messages 必须是非空数组")
     question = None
+    system_parts = []
     for item in messages:
         if not isinstance(item, dict):
             continue
-        if item.get("role") == "user" and isinstance(item.get("content"), str):
-            question = item["content"].strip()
+        role = item.get("role")
+        content = item.get("content")
+        if role == "user" and isinstance(content, str):
+            question = content.strip()
+        elif role == "system" and isinstance(content, str) and content.strip():
+            system_parts.append(content.strip())
     if not question:
         raise _BadRequest("messages 里缺少非空的 user 内容")
     if len(question) > MAX_QUESTION:
         raise _BadRequest(f"问题超过 {MAX_QUESTION} 字")
-    return question
+    instruction = "\n".join(system_parts)[:MAX_QUESTION]
+    return question, instruction
+
+
+def _extract_messages(data):
+    """兼容旧调用：只取 question。新代码请用 _parse_messages。"""
+    return _parse_messages(data)[0]
 
 
 def _openai_number(data, key, default, low, high):

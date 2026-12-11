@@ -19,14 +19,17 @@ class FakeEngine(ApiEngine):
         return {"status": "ok", "model": "fake.npz", "device": "CPU (NumPy)",
                 "vocab_size": 10, "knowledge_entries": 3}
 
-    def ask(self, question, temperature=0.8, seed=42, max_new=30):
-        self.calls.append(("ask", question, temperature, seed, max_new))
+    def ask(self, question, temperature=0.8, seed=42, max_new=30, instruction=None):
+        from sinai_nn.chat.prompt import parse_instruction
+        self.calls.append(("ask", question, temperature, seed, max_new, instruction))
+        knowledge = parse_instruction(instruction)["knowledge"] if instruction else ""
+        text = ("注入:" + knowledge) if knowledge else question
         return {"question": question,
-                "parts": [{"source": "知识库", "text": "回答：" + question}],
-                "answer": f"[知识库] 回答：{question}"}
+                "parts": [{"source": "知识库", "text": "回答：" + text}],
+                "answer": f"[知识库] 回答：{text}"}
 
-    def reason(self, question, use_web=True):
-        self.calls.append(("reason", question, use_web))
+    def reason(self, question, use_web=True, instruction=None):
+        self.calls.append(("reason", question, use_web, instruction))
         return {"question": question, "answer": "推理答案",
                 "trace": [{"step": "综合", "detail": "引用 内置常识"}]}
 
@@ -104,7 +107,7 @@ class ApiTestCase(unittest.TestCase):
         self.start()
         self.request("/api/ask", {"question": "算一下", "temperature": 0.5,
                                   "max_new": 12, "seed": 7}, self.auth_headers())
-        self.assertEqual(self.engine.calls[0][1:], ("算一下", 0.5, 7, 12))
+        self.assertEqual(self.engine.calls[0][1:], ("算一下", 0.5, 7, 12, ""))
 
     def test_reason_endpoint(self):
         self.start()
@@ -230,7 +233,8 @@ class ApiTestCase(unittest.TestCase):
         self.assertEqual(choice["message"]["role"], "assistant")
         self.assertIn("回答：你好", choice["message"]["content"])
         self.assertEqual(choice["finish_reason"], "stop")
-        self.assertEqual(body["usage"]["prompt_tokens"], len("你好"))
+        # system 内容计入 prompt_tokens（提示词注入入口）
+        self.assertEqual(body["usage"]["prompt_tokens"], len("你是助手") + len("你好"))
         self.assertEqual(body["usage"]["total_tokens"],
                          body["usage"]["prompt_tokens"] + body["usage"]["completion_tokens"])
 
@@ -300,6 +304,64 @@ class ApiTestCase(unittest.TestCase):
         status, body, _ = self.request("/v1/chat/completions",
                                        {"messages": [{"role": "user", "content": "x"}]})
         self.assertEqual((status, body["error"]["code"]), (401, "unauthorized"))
+
+
+class TestPromptInjection(unittest.TestCase):
+    """system / instruction 提示词注入：必须真正传到引擎并影响回答。"""
+
+    def setUp(self):
+        self.engine = FakeEngine()
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.engine))
+        self.server.daemon_threads = True
+        self.thread = threading.Thread(target=self.server.serve_forever,
+                                       kwargs={"poll_interval": 0.05}, daemon=True)
+        self.thread.start()
+        self.base = "http://127.0.0.1:%d" % self.server.server_port
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+
+    def request(self, path, payload):
+        req = urllib.request.Request(
+            self.base + path, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    def test_openai_system_reaches_engine(self):
+        body = self.request("/v1/chat/completions", {
+            "messages": [{"role": "system", "content": "背景：小AI用 NumPy 手写"},
+                         {"role": "user", "content": "它是什么写的"}]})
+        # 「背景：」前缀会被 parse_instruction 剥掉，只留实质内容
+        self.assertIn("注入:小AI用 NumPy", body["choices"][0]["message"]["content"])
+        self.assertIn("小AI用 NumPy", self.engine.calls[0][5] or "")
+
+    def test_custom_instruction_reaches_engine(self):
+        body = self.request("/api/ask", {
+            "question": "你好", "instruction": "答复要带 pomelo"})
+        self.assertEqual(self.engine.calls[0][5], "答复要带 pomelo")
+        self.assertIn("pomelo", body["answer"])
+
+    def test_think_aloud_adds_reasoning_content(self):
+        body = self.request("/v1/chat/completions", {
+            "model": "sinai-chat", "think_aloud": True,
+            "messages": [{"role": "user", "content": "素数是什么"}]})
+        msg = body["choices"][0]["message"]
+        self.assertEqual(msg["content"], "推理答案")
+        self.assertIn("reasoning_content", msg)
+        # 蒸馏样本的推理可能是英文，只断言独白结构存在
+        self.assertTrue(len(msg["reasoning_content"]) > 10)
+        self.assertTrue("思路" in msg["reasoning_content"]
+                        or "查" in msg["reasoning_content"])
+
+    def test_think_keyword_in_system_forces_reason(self):
+        # 用户没指定 reason 模型，但 system 里要求「一步一步思考」→ 自动走推理
+        self.request("/v1/chat/completions", {
+            "messages": [{"role": "system", "content": "请一步一步思考"},
+                         {"role": "user", "content": "为什么天是蓝的"}]})
+        self.assertEqual(self.engine.calls[0][0], "reason")
 
 
 if __name__ == "__main__":

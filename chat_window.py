@@ -26,6 +26,7 @@ from sinai_nn.chat.data import (
 from sinai_nn.chat.reasoning import (
     classify_question, format_trace, is_reliable_hit, reason, try_calculate,
 )
+from sinai_nn.chat.cot import build_monologue
 from sinai_nn.chat.web import fetch_url
 from sinai_nn.chat.train import generate
 from sinai_nn.paths import project_path
@@ -97,10 +98,11 @@ def print_help():
         ("/load",     "从磁盘恢复对话历史"),
         ("/clear",    "清空对话历史"),
         ("/config",   "显示当前模型配置"),
-        ("/reason 问题", "思维链 + Web 检索推理（显示轨迹）"),
+        ("/reason 问题", "思维链 + Web 检索推理（自言自语式思考）"),
         ("/url 链接",   "读取用户给的公开网页（拒绝内网地址）"),
         ("/web on|off", "切换自动推理（设置持久保存）"),
-        ("/trace",    "查看上一轮自动推理的轨迹"),
+        ("/cot on|off", "切换自言自语/步骤式思考链"),
+        ("/trace",    "查看上一轮推理的思考过程"),
         ("/presets",  "列出所有规模预设（含 72B）"),
         ("/reset",    "重新加载模型"),
         ("/seed N",   "设置随机种子"),
@@ -209,6 +211,10 @@ class ChatWindow:
         # 命令行显式 --auto-reason 优先；否则沿用 /web 上次保存的选择
         self.auto_reason = (True if getattr(args, "auto_reason", False)
                             else saved["auto_reason"])
+        # 思考链默认用自言自语式（DS 风格），/cot off 可切回步骤式
+        self.monologue = not getattr(args, "no_monologue", False)
+        self.last_trace = None
+        self.last_trace_question = ""
         self.history_path = project_path("data", "chat_history.json")
         if not getattr(args, "no_history", False):
             self.load_history()
@@ -237,6 +243,15 @@ class ChatWindow:
     def load_model(self):
         self.model, self.tokenizer = load_chat_model(self.args.model)
         self.retriever = KnowledgeRetriever()
+
+    def show_trace(self, question, trace, title="思考过程："):
+        """按当前模式展示推理轨迹：自言自语（默认）或步骤式。"""
+        print(color(title, "bold"))
+        if self.monologue:
+            print(build_monologue(question, trace))
+        else:
+            print(format_trace(trace))
+        print()
 
     def reply(self, query):
         """混合应答：算式 → 知识库 → 生成 → 语料兜底。"""
@@ -269,6 +284,7 @@ class ChatWindow:
             answer, trace = reason(query, context=self.conversation.context())
             if answer:
                 self.last_trace = trace
+                self.last_trace_question = query
                 return [("推理", answer)]
 
         # 字符级模型的 max_seq 就是字符数上限，给当前问题留 8 字余量
@@ -300,6 +316,7 @@ class ChatWindow:
                 if answer:
                     parts.append(("推理", answer))
                     self.last_trace = trace
+                    self.last_trace_question = query
         return parts
 
     def run(self):
@@ -380,6 +397,7 @@ class ChatWindow:
             print(f"词表: {self.tokenizer.vocab_size}  温度: {self.args.temperature}  "
                   f"种子: {self.seed}  上下文轮数: {self.args.context_turns}")
             print(f"自动推理: {'开启' if self.auto_reason else '关闭'}（/web on|off 可改，持久保存）")
+            print(f"思考链样式: {'自言自语' if self.monologue else '步骤式'}（/cot on|off 可改）")
             print(rule())
         elif cmd == "/reason":
             question = arg.strip()
@@ -401,9 +419,9 @@ class ChatWindow:
                 print()
                 return
             answer, trace = reason(question, context=self.conversation.context())
-            print(color("推理轨迹：", "bold"))
-            print(format_trace(trace))
-            print()
+            self.last_trace = trace
+            self.last_trace_question = question
+            self.show_trace(question, trace)
             tag = color("[推理]", "yellow")
             print(f"{color('小AI', 'green')} {tag}: {answer or '（没有找到可靠证据，试试换个问法）'}")
             self.conversation.add("user", question)
@@ -438,10 +456,18 @@ class ChatWindow:
         elif cmd == "/trace":
             trace = getattr(self, "last_trace", None)
             if trace:
-                print(color("推理轨迹：", "bold"))
-                print(format_trace(trace))
+                self.show_trace(getattr(self, "last_trace_question", ""), trace)
             else:
                 print(color("（本轮没有推理轨迹）", "dim"))
+        elif cmd == "/cot":
+            mode = arg.strip().lower()
+            if mode in ("on", "off"):
+                self.monologue = mode == "on"
+                print(color(f"自言自语思考链已{'开启' if self.monologue else '关闭'}"
+                            "（关掉后用步骤式轨迹）", "dim"))
+            else:
+                print(color(f"当前：{'自言自语' if self.monologue else '步骤式'}；"
+                            "用法: /cot on  或  /cot off", "dim"))
         elif cmd == "/presets":
             list_presets()
         elif cmd == "/reset":
@@ -488,6 +514,8 @@ def main():
                         help="不读写 data/chat_history.json，本次对话不留痕")
     parser.add_argument("--auto-reason", action="store_true",
                         help="知识库和语料都没接住时自动尝试联网推理")
+    parser.add_argument("--no-monologue", action="store_true",
+                        help="思考链用步骤式而非自言自语式（默认自言自语）")
     parser.add_argument("--device", choices=["cpu", "gpu"], default="cpu",
                         help="计算设备；gpu 需装 CuPy（默认 cpu）")
     args = parser.parse_args()

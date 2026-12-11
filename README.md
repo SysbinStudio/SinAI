@@ -267,6 +267,10 @@ python chat.py reason "用了什么框架" --no-web        # 只用离线知识�
 
 对话窗口里：`/reason 问题` 临时推理一次并显示轨迹；`/web on` / `/web off` 切换自动推理（设置写入 `data/chat_settings.json`，下次启动仍生效；命令行 `--auto-reason` 可临时强制开启）；`/trace` 看上一轮轨迹。
 
+**自言自语式思考链（默认）**：推理过程不再只列冷冰冰的步骤标签，而是渲染成第一人称的「自己和自己对话」——「嗯，这个问题是问定义……我去查了查……好，我把最贴切的拿出来」。窗口里用 `/cot off` 可切回步骤式（`/cot on` 切回），`/config` 会显示当前样式；命令行用 `python chat.py reason "问题" --monologue`；API 走 `sinai-reason` 模型或加 `think_aloud: true`，思考链会出现在 OpenAI 风格的 `message.reasoning_content` 字段里。
+
+这条思考链借用了**蒸馏来的 DeepSeek 思路示范**：`distill_cot.py` 用 DeepSeek 思考模式（`thinking: enabled`）批量产出「问题 → reasoning_content → 答案」样本，存进 `data/distilled_cot.json`（已 gitignore）。问题相似时，`sinai_nn/chat/cot.py` 会挑最相关的一段作为「参考思路」插进独白里。注意两层边界：① 示范只影响**怎么说**，答案仍来自本地真实检索/内置常识/算式，不拿蒸馏答案冒充；② 蒸馏样本是中英混合的 DS 原始思考，英文更准，按原样展示不翻译。没有样本时也能靠模板把 trace 转成独白。思考 token 也计费，代价远高于只蒸答案的 `distill.py`。
+
 ### 算式直接计算
 
 输入 `1+1`、`(2+3)*4`、`sqrt(9)+1` 这类算式会直接算出结果，标注 `[计算]`，不查知识库、不走 Web，也不交给小模型。支持 `+ - * / // % **`、括号、小数、`pi/e` 和 `sqrt/abs/round/min/max` 等常见函数；「算一下 3+5 等于多少」和全角符号也能识别。用 AST 白名单解析，不执行任意代码；除数为 0、指数或结果过大会给出明确提示。
@@ -359,13 +363,29 @@ curl -s http://127.0.0.1:8000/v1/chat/completions \
 
 协议细节：
 - `model` 支持 `sinai-chat`（混合应答）和 `sinai-reason`（思维链推理，可带 `use_web` 字段）；名字里含 `reason` 就走推理。
-- `messages` 取**最后一条 user 内容**当问题，system/assistant 历史不参与（模型没有多轮状态）。
-- 支持 `temperature`、`max_tokens`（超过 200 自动收敛到 200）、`seed`、`stream`（SSE，帧格式 `chat.completion.chunk`，末尾 `data: [DONE]`）。
+- `messages` 取**最后一条 user 内容**当问题；assistant 历史不参与（模型没有多轮状态）。**system 内容现在会作为提示词注入**（见下）。
+- 支持 `temperature`、`max_tokens`（超过 200 自动收敛到 200）、`seed`、`stream`（SSE，帧格式 `chat.completion.chunk`，末尾 `data: [DONE]`）、`think_aloud`（布尔）。
 - `usage` 的 token 数按**字符数**计——本项目是字符级模型，token 就是单个字符，与 OpenAI 的 BPE token 不是一回事，别拿它对账计费。
 - 流式是**整段答案生成完后按字符分块下发**，不是逐 token 实时生成；首字延迟就是完整生成耗时。
 - `functions` / `tools` / `response_format` 等高级字段不处理（静默忽略），不要把本项目当真大模型用。
 
-错误统一返回 `{"error":{"code":"...","message":"..."}}`，含 400 参数错、401 鉴权失败、404 未知路径、413 请求体过大、500 服务内部错。安全边界：请求体 ≤64KB、问题 ≤2000 字、推理串行化避免共享随机状态竞争；**它只是应用层的 HTTP 服务，没有做速率限制、HTTPS 或请求隔离，真要公网长期部署请放在 Nginx/网关后面**。实现见 `api_server.py`，端到端测试 `tests/test_api.py`（20 项，注入假 engine 不加载真实模型）。
+**提示词注入**：`system` 消息（或自定义端点的 `instruction` 字段）现在真的生效，分两类：
+- **背景知识**：有实质内容的 system 文本会作为「用户提供的背景」高权重证据参与作答，优先于 bigram 检索。例如 `{"role":"system","content":"SinAI 是用 NumPy 从零写的"}` 再问「它是什么写的」就会命中这段背景。纯角色套话（「你是一个助手」）只当角色，不当知识。
+- **行为开关**：system 里写「一步一步思考 / 自言自语 / chain of thought」会自动切到推理并给出思考链；「简洁 / 简短」缩短回答，「详细 / 展开」加长。也可显式加 `think_aloud: true`，思考链出现在 OpenAI 风格的 `message.reasoning_content` 字段（DeepSeek reasoner 同款位置），最终答案仍在 `content`。
+
+```python
+resp = client.chat.completions.create(
+    model="sinai-chat",
+    messages=[{"role": "system", "content": "SinAI 用 NumPy 从零手写。请一步一步思考"},
+              {"role": "user", "content": "它是什么写的"}],
+)
+print(resp.choices[0].message.reasoning_content)  # 自言自语思考链
+print(resp.choices[0].message.content)            # 注入背景给出的答案
+```
+
+自定义端点同样支持：`POST /api/ask` 和 `/api/reason` 加 `{"instruction": "..."}` 即可。
+
+错误统一返回 `{"error":{"code":"...","message":"..."}}`，含 400 参数错、401 鉴权失败、404 未知路径、413 请求体过大、500 服务内部错。安全边界：请求体 ≤64KB、问题 ≤2000 字、推理串行化避免共享随机状态竞争；**它只是应用层的 HTTP 服务，没有做速率限制、HTTPS 或请求隔离，真要公网长期部署请放在 Nginx/网关后面**。实现见 `api_server.py`，端到端测试 `tests/test_api.py`（含提示词注入，注入假 engine 不加载真实模型）。
 
 ---
 
@@ -414,6 +434,10 @@ SinAI/
 ├── run.py                       # 多任务网络 CLI：train / eval / demo
 ├── chat.py                      # 对话 CLI：train / talk / ask / window
 ├── chat_window.py               # 命令行对话窗口（多轮上下文 + 命令）
+├── api_server.py                # HTTP API + OpenAI 兼容端点
+├── distill.py                   # 蒸馏答案：扩知识库（关思考，便宜）
+├── distill_cot.py               # 蒸馏思考链：DeepSeek reasoning_content
+├── plot_training.py             # 从断点画 Loss/PPL 曲线
 ├── prepare_crosswoz.py          # CrossWOZ 原始数据 → 对话语料/知识库
 ├── README.md
 ├── CONTRIBUTING.md              # 贡献指南：分支分工、测试与 PR 规范
@@ -452,7 +476,9 @@ SinAI/
 │       ├── data.py              # 语料 / 分词器 / 知识库 / 检索器
 │       ├── train.py             # 训练、自回归生成、断点续训、权重持久化
 │       ├── web.py               # 轻量 Web 检索（纯标准库 + 缓存）
-│       └── reasoning.py         # 思维链：问题分类 / 证据打分 / 答案抽取
+│       ├── reasoning.py         # 思维链：问题分类 / 证据打分 / 答案抽取
+│       ├── cot.py               # 自言自语思考链：蒸馏样本示范 + 轨迹渲染
+│       └── prompt.py            # 提示词注入：system/instruction 解析与证据注入
 ├── docs/
 │   └── index.php                # 单文件文档系统（外部 JSON 配置）
 └── tests/
@@ -462,6 +488,9 @@ SinAI/
     ├── test_crosswoz.py         # CrossWOZ 语料转换与接入测试
     ├── test_paths.py            # 任意工作目录启动
     ├── test_reasoning.py        # 推理链（假搜索器，不依赖外网）
+    ├── test_prompt.py           # 提示词注入与自言自语思考链
+    ├── test_api.py              # HTTP API 与 OpenAI 兼容端点（假 engine）
+    ├── test_distill.py          # 蒸馏脚本（离线假 API）
     ├── test_resume.py           # 断点续训与优雅停止
     └── test_backend.py          # CuPy 后端路由（假 GPU 模拟）
 ```
