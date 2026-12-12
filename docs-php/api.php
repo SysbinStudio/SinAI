@@ -30,26 +30,16 @@ const HISTORY_DIR = DATA_DIR . '/history';
 const INDEX_FILE  = DATA_DIR . '/index.json';
 const LOCK_FILE   = DATA_DIR . '/.lock';
 
-// 主服务的账号文件（复用会话与管理员标记）。
-// 本机默认 ROOT/../data/api_users.json；分离部署时用环境变量 SINAI_USERS_FILE
-// 指向共享目录挂载点（与 AI 服务器读写同一份文件）。
-$usersEnv = getenv('SINAI_USERS_FILE');
-define('SINAI_USERS', ($usersEnv !== false && trim($usersEnv) !== '')
-    ? $usersEnv
-    : ROOT . '/../data/api_users.json');
+// 主服务的账号文件（复用会话与管理员标记）
+const SINAI_USERS = ROOT . '/../data/api_users.json';
 
-// CORS 允许来源：本机默认四个；分离部署时用环境变量 SINAI_CORS_ORIGINS
-// （逗号分隔，如 https://docs.example.com）覆盖，防止外部站点借 CORS 读写。
-$originsEnv = getenv('SINAI_CORS_ORIGINS');
-if ($originsEnv !== false && trim($originsEnv) !== '') {
-    define('ALLOWED_ORIGINS', array_values(array_filter(
-        array_map('trim', explode(',', $originsEnv)), static fn($o) => $o !== '')));
-} else {
-    define('ALLOWED_ORIGINS', [
-        'http://127.0.0.1:8765', 'http://localhost:8765',
-        'http://127.0.0.1:8001', 'http://localhost:8001',
-    ]);
-}
+// 只允许本机来源，防止被外部站点借 CORS 读取/写入
+const ALLOWED_ORIGINS = [
+    'http://127.0.0.1:8765',
+    'http://localhost:8765',
+    'http://127.0.0.1:8001',
+    'http://localhost:8001',
+];
 
 header('Content-Type: application/json; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
@@ -57,8 +47,7 @@ header('X-Frame-Options: SAMEORIGIN');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 
 $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
-if (in_array('*', ALLOWED_ORIGINS, true) ||
-    ($origin !== '' && in_array($origin, ALLOWED_ORIGINS, true))) {
+if (in_array($origin, ALLOWED_ORIGINS, true)) {
     header('Access-Control-Allow-Origin: ' . $origin);
     header('Vary: Origin');
     header('Access-Control-Allow-Credentials: true');

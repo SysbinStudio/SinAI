@@ -54,7 +54,7 @@ declare(strict_types=1);
       <div class="breadcrumb"><span id="crumbGroup">文档</span><span class="sep">/</span><strong id="crumbTitle">正在加载...</strong></div>
       <div class="top-actions">
         <button id="themeBtn" class="btn btn-ghost" title="切换主题">🌙</button>
-        <a class="btn btn-ghost" href="/console" title="打开控制台">控制台 ↗</a>
+        <a class="btn btn-ghost" href="http://127.0.0.1:8765/console" title="打开控制台">控制台 ↗</a>
         <button id="historyBtn" class="btn btn-ghost hidden" title="查看历史版本">历史</button>
         <button id="deleteBtn" class="btn btn-ghost btn-danger-ghost hidden" title="删除这篇文档">删除</button>
         <button id="editBtn" class="btn btn-primary hidden">编辑</button>

@@ -234,7 +234,6 @@ code.inline{background:#333;border-radius:4px;padding:1px 5px;font-size:12px}
   .docs-layout{display:block}.docs-toc{width:100%;position:static;max-height:none;margin-bottom:20px}
   .editor .fields{grid-template-columns:1fr}}
 </style>
-<script src="/config.js"></script>
 <script src="/vendor/marked.min.js"></script>
 <script src="/vendor/purify.min.js"></script>
 </head>
@@ -417,10 +416,6 @@ code.inline{background:#333;border-radius:4px;padding:1px 5px;font-size:12px}
 
 <script>
 const $ = id => document.getElementById(id);
-// 部署配置：apiBase 为 AI 后端地址（反向代理时留空=同域）；docApi 为文档 API 地址
-const CFG = window.SINAI_CONFIG || {};
-const API_BASE = String(CFG.apiBase || window.SINAI_API_BASE || '').replace(/\/+$/, '');
-function apiUrl(path){ return API_BASE + path; }
 const SESSION_KEY = "sinai_session";
 let token = sessionStorage.getItem(SESSION_KEY) || "";
 let me = null, usageData = null, authMode = "login", toastTimer = null;
@@ -437,7 +432,7 @@ async function api(path, options){
     opt.headers['Content-Type'] = 'application/json';
     opt.body = JSON.stringify(opt.body);
   }
-  const r = await fetch(apiUrl(path), opt);
+  const r = await fetch(path, opt);
   let d = {};
   try { d = await r.json(); } catch(e) {}
   if (!r.ok) throw new Error(d.error ? d.error.message : ('HTTP ' + r.status));
@@ -468,7 +463,7 @@ $('authSubmit').onclick = async ()=>{
   const btn = $('authSubmit'); btn.disabled = true; btn.textContent = '请稍候…';
   try{
     const path = authMode==='login' ? '/api/login' : '/api/register';
-    const r = await fetch(apiUrl(path), {method:'POST', headers:{'Content-Type':'application/json'},
+    const r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({username, password})});
     let d={}; try{d=await r.json();}catch(e){}
     if(!r.ok) throw new Error(d.error ? d.error.message : 'HTTP '+r.status);
@@ -585,8 +580,7 @@ document.querySelectorAll('.nav a[data-page]').forEach(a=>{ a.onclick = ()=>go(a
 
 // ---- 接口文档：从 PHP 文档服务动态加载，管理员可在线增改 ----
 // 文档服务地址：默认同主机 8001 端口，可用 window.SINAI_DOC_API 覆盖（部署到别处时改这里）
-const DOC_API = CFG.docApi || window.SINAI_DOC_API
-  || (location.protocol + '//' + location.hostname + ':8001/api.php');
+const DOC_API = window.SINAI_DOC_API || (location.protocol + '//' + location.hostname + ':8001/api.php');
 let docs = [], curDoc = null, docSearchTimer = null;
 
 async function docApi(action, options){

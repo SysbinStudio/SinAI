@@ -19,12 +19,6 @@ import secrets
 import threading
 import time
 
-# 分离部署：账号文件可被挂载到共享目录（NFS/网盘/同步盘）。
-# 设环境变量 SINAI_USERS_FILE 指定路径；设 SINAI_USERS_SHARED=1 让校验前
-# 检测文件变动并重载，避免 PHP 端登录写入的会话被 Python 内存缓存挡住。
-USERS_FILE_ENV = "SINAI_USERS_FILE"
-USERS_SHARED_ENV = "SINAI_USERS_SHARED"
-
 USER_FILE = "data/api_users.json"
 SESSION_PREFIX = "sess-"
 NAME_MIN = 3
@@ -42,40 +36,16 @@ def _hash_password(password, salt):
 class UserStore:
     """线程安全的账号仓库，JSON 文件持久化。"""
 
-    def __init__(self, path=None, shared=None):
+    def __init__(self, path=None):
         from sinai_nn.paths import project_path
-        env_path = os.environ.get(USERS_FILE_ENV, "").strip()
-        self.path = path or (env_path if env_path else
-                             project_path(*USER_FILE.split("/")))
-        # shared=True：校验会话前检测账号文件 mtime，变化时重载（跨进程共享必需）
-        if shared is None:
-            shared = os.environ.get(USERS_SHARED_ENV, "").strip() in ("1", "true", "yes", "on")
-        self.shared = bool(shared)
+        self.path = path or project_path(*USER_FILE.split("/"))
         self._lock = threading.Lock()
         self._users = []
         self._sessions = {}
-        self._mtime = None
         self._load()
 
     # ---------- 持久化 ----------
-    def _signature(self):
-        """账号文件指纹；读不到时返回 None。"""
-        try:
-            st = os.stat(self.path)
-            return (st.st_mtime_ns, st.st_size)
-        except OSError:
-            return None
-
-    def _reload_if_shared(self):
-        """共享模式下，若账号文件被其它进程改动则重新载入（调用方需持锁）。"""
-        if not self.shared:
-            return
-        sig = self._signature()
-        if sig is not None and sig != self._mtime:
-            self._load()
-
     def _load(self):
-        self._mtime = self._signature()
         try:
             with open(self.path, "r", encoding="utf-8") as handle:
                 data = json.load(handle)
@@ -94,7 +64,6 @@ class UserStore:
             json.dump({"users": self._users, "sessions": self._sessions},
                       handle, ensure_ascii=False, indent=2)
         os.replace(tmp, self.path)
-        self._mtime = self._signature()  # 同步指纹，避免自己写完后误触发重载
 
     # ---------- 校验 ----------
     @staticmethod
@@ -118,7 +87,6 @@ class UserStore:
             "is_admin": not self._users,  # 首个用户即管理员
         }
         with self._lock:
-            self._reload_if_shared()
             if any(u["username"] == username for u in self._users):
                 raise ValueError("用户名已存在")
             self._users.append(record)
@@ -131,7 +99,6 @@ class UserStore:
         if not isinstance(username, str) or not isinstance(password, str):
             return None, None
         with self._lock:
-            self._reload_if_shared()
             record = next((u for u in self._users if u["username"] == username), None)
             if record is None:
                 return None, None
@@ -152,12 +119,10 @@ class UserStore:
         if not token:
             return None
         with self._lock:
-            self._reload_if_shared()
             return self._sessions.get(token)
 
     def logout(self, token):
         with self._lock:
-            self._reload_if_shared()
             if token in self._sessions:
                 del self._sessions[token]
                 self._save()
@@ -167,7 +132,6 @@ class UserStore:
     # ---------- 查询 ----------
     def public_of(self, username):
         with self._lock:
-            self._reload_if_shared()
             record = next((u for u in self._users if u["username"] == username), None)
             if record is None:
                 return None
