@@ -171,7 +171,8 @@ function fmtTime(ts){
 }
 async function ping(){
   try{
-    const r = await fetch('/health');
+    const r = await fetch('/health',{headers:adminHeaders()});
+    if(r.status === 401){ $('statusBadge').textContent = '● 服务正常（填主 token 可管理）'; return; }
     const d = await r.json();
     $('statusBadge').textContent = d.status === 'ok' ? '● 服务正常' : '服务异常';
   }catch(e){ $('statusBadge').textContent = '○ 服务不可达'; }
