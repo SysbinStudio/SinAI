@@ -387,28 +387,37 @@ print(resp.choices[0].message.content)            # 注入背景给出的答案
 
 错误统一返回 `{"error":{"code":"...","message":"..."}}`，含 400 参数错、401 鉴权失败、403 无管理权限、404 未知路径、413 请求体过大、429 创建过频、500 服务内部错。安全边界：请求体 ≤64KB、问题 ≤2000 字、推理串行化避免共享随机状态竞争；**它只是应用层的 HTTP 服务，没有做 HTTPS 或请求隔离，真要公网长期部署请放在 Nginx/网关后面**。实现见 `api_server.py`，端到端测试 `tests/test_api.py`（含提示词注入，注入假 engine 不加载真实模型）。
 
-### API Key 自助创建与控制台网页
+### 开放平台控制台（登录 / 用量 / Key / 计费 / 文档）
 
-用户可以自己创建 Key 来调用接口，不必共享主 token。启动服务后打开：
+启动服务后打开：
 
 ```
 http://127.0.0.1:8765/console
 ```
 
-是一个参考 api.deepseek.com 风格的单页控制台：创建 Key、复制（完整 Key 只显示这一次）、刷新脱敏列表、撤销 Key。创建接口无需鉴权，列表和撤销需要 `--token` 主密钥（页面里填一次即可）。另附 `web/newkey.php`：放到任意 PHP 服务器目录、把顶部 `$SINAI_API` 指向 API 地址，用户即可通过表单自助领 Key（服务端转发，不暴露 API 地址）。
+是参考 platform.deepseek.com 深色风格的控制台：先**注册/登录**（用户名 + 密码，不用记长 token），进去后有六个视图——用量信息（真实 token 统计与按日柱状图、最近调用明细）、API keys、充值（静态演示）、账单（静态演示）、接口文档。第一个注册的用户自动成为管理员。会话 token 用 `sess-` 前缀、存在浏览器 sessionStorage，重启服务仍有效。
+
+**账号**：密码用 PBKDF2-HMAC-SHA256 加盐哈希存 `data/api_users.json`（gitignore），明文不落盘。长 Key 只给程序调用，人只记账号密码。
 
 端点：
 
 | 方法 | 路径 | 鉴权 | 说明 |
 |---|---|---|---|
-| POST | `/api/newkey` | 无需 | `{"name":"我的应用","note":"可选"}` → 返回 `key`（只此一次）、`masked`、`created` |
-| GET | `/api/keys` | 主 token | 脱敏列表：`{"count":1,"keys":[...]}` |
-| POST | `/api/revoke` | 主 token | `{"name":"..."}` 撤销，旧 Key 立即失效 |
-| GET | `/console` | 无需 | Key 管理网页 |
+| POST | `/api/register` | 无需 | `{"username":"...","password":"..."}` → 会话 token + 用户信息 |
+| POST | `/api/login` | 无需 | 同上 → 会话 token；错密码 401 |
+| POST | `/api/logout` | 会话 | 注销会话 |
+| GET | `/api/me` | 会话/主 token | 当前登录态 |
+| POST | `/api/newkey` | 会话/主 token | `{"name":"我的应用","note":"可选"}` → `key`（只此一次）、`masked`、`created` |
+| GET | `/api/keys` | 会话/主 token | 脱敏列表：管理员看全部，普通用户只看自己 |
+| POST | `/api/revoke` | 会话/主 token | `{"name":"..."}` 撤销本人 Key |
+| GET | `/api/usage` | 会话/主 token | 今日/累计 token、按模型/按日、最近明细 |
+| GET | `/console` | 无需 | 控制台网页 |
 
-鉴权规则：主 token 与有效用户 Key 都能调用 `/api/ask`、`/api/reason`、`/v1/chat/completions`；只有主 token 能列/删 Key。Key 以 `sk-sinai-` 开头，只把 SHA-256 哈希写入 `data/api_keys.json`（已 gitignore），明文仅在创建响应里出现一次；重启服务仍然有效。
+**鉴权规则**：`/api/ask`、`/api/reason`、`/v1/chat/completions` 接受主 token、登录会话或任意有效用户 Key；建/列/撤 Key 与看用量只认登录会话或主 token——**纯 API Key 不能管理账号**。Key 以 `sk-sinai-` 开头，只把 SHA-256 哈希写入 `data/api_keys.json`（gitignore），明文仅在创建响应里出现一次。
 
-防护：名称 1~40 字、总量 ≤100、同一 IP 每分钟最多创建 5 个（超出返回 429）。这些是应用层轻量限制，**挡不住蓄意攻击**；公网部署务必加网关鉴权/HTTPS，并给 PHP 页加登录。测试见 `tests/test_keys.py`（临时目录 + 假 engine，不加载真实模型）。
+**用量**：每次问答按归属账号记录 prompt/completion token（字符级模型，1 token = 1 字符）到 `data/api_usage.json`（gitignore）；最多保留 5000 条。充值和账单页是纯静态演示，无商户通道、不产生真实交易。
+
+防护：Key 名称 1~40 字、总量 ≤100、同一 IP 每分钟最多创建 5 个（超出 429）；账号名 3~20 位、密码 ≥6 位。这些是应用层轻量限制，**挡不住蓄意攻击**；公网部署务必加网关鉴权/HTTPS。测试见 `tests/test_keys.py`、`tests/test_platform.py`（临时目录 + 假 engine，不加载真实模型）。另附 `web/newkey.php`：放到 PHP 站并把 `$SINAI_API` 指向本服务即可自助领 Key。
 
 ---
 
@@ -502,9 +511,11 @@ SinAI/
 │       ├── reasoning.py         # 思维链：问题分类 / 证据打分 / 答案抽取
 │       ├── cot.py               # 自言自语思考链：蒸馏样本示范 + 轨迹渲染
 │       ├── prompt.py            # 提示词注入：system/instruction 解析与证据注入
-│       └── keys.py              # API Key 存储：哈希落盘 / 创建 / 校验 / 撤销
+│       ├── keys.py              # API Key 存储：哈希落盘 / 创建 / 校验 / 撤销 / 归属
+│       ├── users.py             # 开放平台账号：注册登录 / PBKDF2 加盐 / 会话
+│       └── usage.py             # Token 用量：按账号记录 / 统计汇总 / 明细
 ├── web/
-│   ├── console.html             # Key 管理网页（DeepSeek 风格，/console 提供）
+│   ├── console.html             # 开放平台控制台（登录/用量/Key/计费/文档，/console 提供）
 │   └── newkey.php               # 单文件 PHP：表单自助创建 Key
 ├── docs/
 │   └── index.php                # 单文件文档系统（外部 JSON 配置）
@@ -518,6 +529,7 @@ SinAI/
     ├── test_prompt.py           # 提示词注入与自言自语思考链
     ├── test_api.py              # HTTP API 与 OpenAI 兼容端点（假 engine）
     ├── test_keys.py             # API Key 存储与创建/列表/撤销端点
+    ├── test_platform.py         # 账号系统与 Token 用量统计端点
     ├── test_distill.py          # 蒸馏脚本（离线假 API）
     ├── test_resume.py           # 断点续训与优雅停止
     └── test_backend.py          # CuPy 后端路由（假 GPU 模拟）

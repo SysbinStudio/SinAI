@@ -8,20 +8,30 @@
     python api_server.py --no-web                       # /api/reason 默认只查离线知识库
     python api_server.py --host 0.0.0.0 --port 8000 --token 你的密钥 --cors-origin '*'
 
-端点（自定义）：
-    GET  /health        健康检查（模型、设备、知识库条数）
-    GET  /              接口说明
-    GET  /console       Key 管理网页（DeepSeek 控制台风格）
-    POST /api/newkey    自助创建 Key：{"name": "...", "note": "..."}（无需鉴权）
-    GET  /api/keys      列出 Key（脱敏，需主 token）
-    POST /api/revoke    撤销 Key：{"name": "..."}（需主 token）
-    POST /api/ask       混合应答：算式 → 知识库 → 生成（主 token 或用户 Key）
-    POST /api/reason    思维链推理（可带 Web 检索）
-    OPTIONS *           CORS 预检
+端点（开放平台控制台）：
+    GET  /console             DeepSeek 风格控制台（登录 / 用量 / Key / 账单 / 文档）
+    POST /api/register        注册：{"username": "...", "password": "..."}
+    POST /api/login           登录：{"username": "...", "password": "..."} → 会话 token
+    POST /api/logout          登出（需会话 token）
+    GET  /api/me              当前登录账号（需会话 token）
+    GET  /health              健康检查
+    GET  /                    接口说明
 
-用户 Key 只存 SHA-256 哈希于 data/api_keys.json（gitignore），明文只在
-创建时返回一次；主 token（--token）始终是管理员凭证。创建接口开放但
-有名称校验、每 IP 限流、总量上限；公网部署请置于网关之后。
+端点（Key 与用量，需登录会话或主 token）：
+    POST /api/newkey          创建 Key：{"name": "...", "note": "..."}
+    GET  /api/keys            列出自己的 Key（管理员看全部）
+    POST /api/revoke          撤销 Key：{"name": "..."}
+    GET  /api/usage           Token 用量统计与明细（管理员看全部）
+
+端点（问答）：
+    POST /api/ask             混合应答：算式 → 知识库 → 生成
+    POST /api/reason          思维链推理（可带 Web 检索）
+    OPTIONS *                 CORS 预检
+
+账号用用户名 + 密码（PBKDF2 加盐哈希，存 data/api_users.json，gitignore），
+首个注册用户为管理员；会话 token（sess- 前缀）与 Key（sk-sinai- 前缀）
+分开，Key 明文只在创建时返回一次、只存哈希。每次问答按归属账号记录
+token 消耗到 data/api_usage.json。公网部署请置于 HTTPS 网关之后。
 
 端点（OpenAI 兼容，供 SDK / Cursor / LangChain 直接接入）：
     GET  /v1/models             模型列表（sinai-chat / sinai-reason）
@@ -167,11 +177,14 @@ def _format_ask(question, parts):
     }
 
 
-def make_handler(engine, token="", cors_origin="", key_store=None):
-    """构造请求处理器类；engine / token / CORS / key_store 通过闭包注入，便于测试。"""
+def make_handler(engine, token="", cors_origin="", key_store=None,
+                 user_store=None, usage_store=None):
+    """构造请求处理器类；依赖通过闭包注入，便于测试。"""
     expected_token = (token or "").strip()
     allow_origin = (cors_origin or "").strip()
     keys = key_store
+    users = user_store
+    usage = usage_store
 
     class ApiHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -208,23 +221,79 @@ def make_handler(engine, token="", cors_origin="", key_store=None):
                 supplied = supplied[len(prefix):]
             return supplied.strip()
 
+        def _session_user(self):
+            """从 Bearer token 解析登录会话，返回 (username, is_admin) 或 (None, False)。"""
+            if users is None:
+                return None, False
+            token = self._supplied_token()
+            username = users.username_for_session(token)
+            if not username:
+                return None, False
+            return username, users.is_admin(username)
+
         def _authorized(self):
-            """问答端点：主 token 或任意有效用户 Key 都能调用。"""
-            if not expected_token and keys is None:
+            """问答端点：主 token、登录会话、或任意有效用户 Key 都能调用。"""
+            if not expected_token and keys is None and users is None:
                 return True
             supplied = self._supplied_token()
             if expected_token and hmac.compare_digest(supplied, expected_token):
                 return True
+            username, _ = self._session_user()
+            if username:
+                return True
             if keys is not None and keys.is_valid(supplied):
                 return True
-            # 既没设主 token、又没有 keystore 里的 key 时，行为同旧的「无鉴权」
+            # 既没设主 token、又没有账号/Key 体系时，行为同旧的「无鉴权」
             return not expected_token
 
         def _is_admin(self):
-            """管理端点（列 Key / 撤销）：只认主 token，用户 Key 不行。"""
-            if not expected_token:
-                return True  # 本机无主 token 时默认放开
-            return hmac.compare_digest(self._supplied_token(), expected_token)
+            """管理端点：主 token 或管理员账号通过；普通用户/Key 不行。"""
+            if not expected_token and users is None:
+                return True  # 本机无任何凭证体系时默认放开
+            if expected_token and hmac.compare_digest(self._supplied_token(), expected_token):
+                return True
+            _, is_admin = self._session_user()
+            return is_admin
+
+        def _human_identity(self):
+            """管理端点身份：主 token 或登录会话；纯 API Key 一律拒绝。
+
+            返回 (username, is_admin)；无凭证体系时返回 ("local", True) 保持
+            本机旧行为；无法识别返回 (None, False)。
+            """
+            supplied = self._supplied_token()
+            if expected_token and hmac.compare_digest(supplied, expected_token):
+                return "master", True
+            username, is_admin = self._session_user()
+            if username:
+                return username, is_admin
+            if not expected_token and users is None:
+                return "local", True  # 无任何凭证体系：本机默认放开
+            return None, False
+
+        def _caller_owner(self):
+            """本次调用的归属账号，用于用量和 Key 归属。
+
+            优先级：会话用户 > Key 的 owner > 主 token(master) > anonymous。
+            """
+            username, _ = self._session_user()
+            if username:
+                return username
+            supplied = self._supplied_token()
+            if expected_token and hmac.compare_digest(supplied, expected_token):
+                return "master"
+            if keys is not None and supplied:
+                owner = keys.owner_of(supplied)
+                if owner is not None:
+                    return owner or "master"
+            return "anonymous"
+
+        def _record_usage(self, endpoint, prompt_tokens=0, completion_tokens=0,
+                          model="sinai-chat"):
+            if usage is None:
+                return
+            usage.record(self._caller_owner(), endpoint, prompt_tokens,
+                         completion_tokens, model)
 
         def _client_ip(self):
             return self.client_address[0] if self.client_address else "unknown"
@@ -300,13 +369,37 @@ def make_handler(engine, token="", cors_origin="", key_store=None):
                 return self._send(200, engine.health())
             if path == "/v1/models":
                 return self._send(200, engine.models())
+            if path == "/api/me":
+                username, is_admin = self._session_user()
+                if username:
+                    return self._send(200, {"logged_in": True,
+                                            "username": username, "is_admin": is_admin})
+                if expected_token and hmac.compare_digest(self._supplied_token(), expected_token):
+                    return self._send(200, {"logged_in": True,
+                                            "username": "master", "is_admin": True,
+                                            "by": "token"})
+                return self._send(200, {"logged_in": False})
+
             if path == "/api/keys":
-                if not self._is_admin():
-                    return self._error(403, "forbidden", "只有主 token 能查看 Key 列表")
+                username, is_admin = self._human_identity()
+                if not username:
+                    return self._error(401 if not self._supplied_token() else 403,
+                                       "unauthorized", "请先登录（API Key 不能管理账号）")
                 if keys is None:
                     return self._error(404, "not_found", "未启用 Key 管理")
-                return self._send(200, {"count": keys.count_active(),
-                                        "keys": keys.list_keys()})
+                owner = None if is_admin else username
+                return self._send(200, {"count": keys.count_active(owner),
+                                        "keys": keys.list_keys(owner)})
+
+            if path == "/api/usage":
+                username, is_admin = self._human_identity()
+                if not username:
+                    return self._error(401 if not self._supplied_token() else 403,
+                                       "unauthorized", "请先登录（API Key 不能查看用量）")
+                if usage is None:
+                    return self._error(404, "not_found", "未启用用量统计")
+                owner = None if is_admin else username
+                return self._send(200, usage.summary(owner))
             if path == "/":
                 return self._send(200, {
                     "name": "SinAI API",
@@ -328,8 +421,40 @@ def make_handler(engine, token="", cors_origin="", key_store=None):
         def do_POST(self):
             path = self.path.split("?", 1)[0].rstrip("/")
 
-            # 自助创建 Key：刻意不鉴权（用户要先能领 Key），限流在 KeyStore 内
+            # 注册 / 登录 / 登出：无需鉴权（要先能拿到会话）
+            if path in ("/api/register", "/api/login", "/api/logout"):
+                if users is None:
+                    return self._error(404, "not_found", "未启用账号系统")
+                if path == "/api/logout":
+                    token = self._supplied_token()
+                    users.logout(token)
+                    return self._send(200, {"logged_out": True})
+                try:
+                    data = self._read_json()
+                    username = data.get("username")
+                    password = data.get("password")
+                    if not isinstance(username, str) or not isinstance(password, str):
+                        raise _BadRequest("username 和 password 必须是字符串")
+                    if path == "/api/register":
+                        session, info = users.register(username, password)
+                    else:
+                        session, info = users.login(username, password)
+                        if session is None:
+                            return self._error(401, "unauthorized", "用户名或密码错误")
+                    return self._send(200, {"token": session, "user": info})
+                except ValueError as exc:
+                    return self._error(400, "bad_request", str(exc))
+                except _BadRequest as exc:
+                    return self._error(400, "bad_request", str(exc))
+                except _TooLarge as exc:
+                    return self._error(413, "payload_too_large", str(exc))
+
+            # 创建 Key：需登录或主 token（纯 API Key 不可创建），Key 归属当前账号
             if path == "/api/newkey":
+                caller, _ = self._human_identity()
+                if not caller:
+                    return self._error(401 if not self._supplied_token() else 403,
+                                       "unauthorized", "请先登录（API Key 不能创建 Key）")
                 if keys is None:
                     return self._error(404, "not_found", "未启用 Key 管理")
                 try:
@@ -340,7 +465,8 @@ def make_handler(engine, token="", cors_origin="", key_store=None):
                         raise _BadRequest("name 必须是字符串")
                     if not isinstance(note, str):
                         raise _BadRequest("note 必须是字符串")
-                    plain, record = keys.create(name, ip=self._client_ip(), note=note)
+                    plain, record = keys.create(name, ip=self._client_ip(),
+                                                note=note, owner=caller)
                     # 只回客户端该看的字段：哈希/来源 IP 属于内部数据
                     result = {k: record[k] for k in
                               ("name", "masked", "created", "note")}
@@ -356,12 +482,12 @@ def make_handler(engine, token="", cors_origin="", key_store=None):
                 except _TooLarge as exc:
                     return self._error(413, "payload_too_large", str(exc))
 
-            # 撤销 Key：管理员操作
+            # 撤销 Key：本人或管理员（纯 API Key 不可撤销）
             if path == "/api/revoke":
-                if not self._authorized():
-                    return self._error(401, "unauthorized", "缺少或错误的 API token")
-                if not self._is_admin():
-                    return self._error(403, "forbidden", "只有主 token 能撤销 Key")
+                username, is_admin = self._human_identity()
+                if not username:
+                    return self._error(401 if not self._supplied_token() else 403,
+                                       "unauthorized", "请先登录（API Key 不能撤销 Key）")
                 if keys is None:
                     return self._error(404, "not_found", "未启用 Key 管理")
                 try:
@@ -369,7 +495,8 @@ def make_handler(engine, token="", cors_origin="", key_store=None):
                     name = data.get("name")
                     if not isinstance(name, str) or not name.strip():
                         raise _BadRequest("name 必须是非空字符串")
-                    if not keys.revoke(name):
+                    owner = None if is_admin else username
+                    if not keys.revoke(name, owner=owner):
                         return self._error(404, "not_found", "没有该名称的有效 Key")
                     return self._send(200, {"name": name.strip(), "revoked": True})
                 except _BadRequest as exc:
@@ -399,6 +526,9 @@ def make_handler(engine, token="", cors_origin="", key_store=None):
                         temperature=max(0.1, temperature), seed=seed,
                         max_tokens=max_tokens, use_web=use_web,
                         instruction=instruction, think_aloud=think_aloud)
+                    u = response["usage"]
+                    self._record_usage("/v1/chat/completions", u["prompt_tokens"],
+                                       u["completion_tokens"], model.strip())
                     if _boolean(data, "stream", False):
                         return self._send_stream(_stream_chunks(response))
                     return self._send(200, response)
@@ -414,11 +544,15 @@ def make_handler(engine, token="", cors_origin="", key_store=None):
                     result = engine.ask(question, temperature=temperature,
                                         seed=seed, max_new=max_new,
                                         instruction=instruction)
+                    self._record_usage("/api/ask", len(question) + len(instruction),
+                                       len(result.get("answer", "")), "sinai-chat")
                 else:
                     use_web = _boolean(data, "use_web",
                                        getattr(engine, "web_default", True))
                     result = engine.reason(question, use_web=use_web,
                                            instruction=instruction)
+                    self._record_usage("/api/reason", len(question) + len(instruction),
+                                       len(result.get("answer", "")), "sinai-reason")
                 return self._send(200, result)
             except _BadRequest as exc:
                 return self._error(400, "bad_request", str(exc))
@@ -594,16 +728,21 @@ def main(argv=None):
         return 2
 
     from sinai_nn.chat.keys import KeyStore
+    from sinai_nn.chat.users import UserStore
+    from sinai_nn.chat.usage import UsageStore
     key_store = KeyStore()
+    user_store = UserStore()
+    usage_store = UsageStore()
     handler = make_handler(engine, token=args.token, cors_origin=args.cors_origin,
-                           key_store=key_store)
+                           key_store=key_store, user_store=user_store,
+                           usage_store=usage_store)
     server = ThreadingHTTPServer((args.host, args.port), handler)
     server.daemon_threads = True
     auth = "已启用" if args.token.strip() else "未启用（仅建议本机使用）"
     print(f"SinAI API 已启动：http://{args.host}:{args.port}")
     print(f"设备 {device_name()}；鉴权 {auth}；CORS "
           f"{args.cors_origin or '关闭'}")
-    print(f"打开 http://{args.host}:{args.port}/console 管理 API Key；Ctrl+C 停止")
+    print(f"打开 http://{args.host}:{args.port}/console 进入开放平台控制台；Ctrl+C 停止")
     try:
         server.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:

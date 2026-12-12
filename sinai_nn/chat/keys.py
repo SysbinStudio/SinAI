@@ -108,8 +108,11 @@ class KeyStore:
                 return False, f"创建太频繁，请 {CREATE_WINDOW:.0f} 秒后再试"
         return True, ""
 
-    def create(self, name, ip="local", note=""):
-        """创建一个 Key，返回 (明文, 记录)；明文只在此刻返回。"""
+    def create(self, name, ip="local", note="", owner=""):
+        """创建一个 Key，返回 (明文, 记录)；明文只在此刻返回。
+
+        owner 为归属账号；留空表示匿名/主 token 创建（兼容旧行为）。
+        """
         name = (name or "").strip()
         if not name or len(name) > NAME_MAX:
             raise ValueError(f"名称需为 1~{NAME_MAX} 个字符")
@@ -128,6 +131,7 @@ class KeyStore:
             "revoked": False,
             "note": (note or "")[:100],
             "created_by": ip,
+            "owner": str(owner or ""),
         }
         with self._lock:
             self._records.append(record)
@@ -136,24 +140,43 @@ class KeyStore:
         return plain, dict(record)
 
     # ---------- 列表 / 撤销 ----------
-    def list_keys(self):
-        """脱敏列表，绝不返回 hash 或明文。"""
-        with self._lock:
-            return [{k: r.get(k) for k in
-                     ("name", "masked", "created", "last_used", "revoked", "note")}
-                    for r in self._records]
+    def list_keys(self, owner=None):
+        """脱敏列表，绝不返回 hash 或明文。
 
-    def revoke(self, name):
-        """按名称撤销，返回是否命中。"""
+        owner 不为 None 时只看该账号的 Key；None 看全部（管理员）。
+        """
+        with self._lock:
+            rows = [r for r in self._records
+                    if owner is None or r.get("owner", "") == owner]
+            return [{k: r.get(k) for k in
+                     ("name", "masked", "created", "last_used", "revoked", "note", "owner")}
+                    for r in rows]
+
+    def revoke(self, name, owner=None):
+        """按名称撤销，返回是否命中；owner 不为 None 时限定归属。"""
         name = (name or "").strip()
         with self._lock:
             for record in self._records:
-                if record["name"] == name and not record.get("revoked"):
+                if (record["name"] == name and not record.get("revoked")
+                        and (owner is None or record.get("owner", "") == owner)):
                     record["revoked"] = True
                     self._save()
                     return True
         return False
 
-    def count_active(self):
+    def owner_of(self, plain):
+        """明文 Key 对应的归属账号；无效返回 None。"""
+        if not plain:
+            return None
+        digest = _hash_key(plain.strip())
         with self._lock:
-            return sum(1 for r in self._records if not r.get("revoked"))
+            for record in self._records:
+                if hmac.compare_digest(record["hash"], digest) and not record.get("revoked"):
+                    return record.get("owner", "")
+        return None
+
+    def count_active(self, owner=None):
+        with self._lock:
+            return sum(1 for r in self._records
+                       if not r.get("revoked")
+                       and (owner is None or r.get("owner", "") == owner))

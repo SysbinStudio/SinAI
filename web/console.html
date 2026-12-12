@@ -2,151 +2,347 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>API Keys · SinAI 开放平台</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SinAI 开放平台</title>
 <style>
-  :root{
-    --bg:#f7f8fa; --panel:#fff; --ink:#1d2129; --muted:#86909c;
-    --line:#e5e6eb; --brand:#4d6bfe; --brand-hover:#3b57e0;
-    --brand-soft:#eef1ff; --side:#1d2129; --danger:#f53f3f;
-    --ok:#00b42a; --shadow:0 1px 3px rgba(0,0,0,.04),0 8px 24px rgba(0,0,0,.04);
-  }
-  *{box-sizing:border-box;margin:0;padding:0}
-  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
-       color:var(--ink);background:var(--bg);font-size:14px;line-height:1.6;-webkit-font-smoothing:antialiased}
-  a{color:var(--brand);text-decoration:none}
-  .layout{display:flex;min-height:100vh}
-  /* 侧栏 */
-  .side{width:224px;background:var(--side);color:#fff;flex-shrink:0;display:flex;flex-direction:column;position:sticky;top:0;height:100vh}
-  .brand{height:64px;display:flex;align-items:center;gap:10px;padding:0 22px;border-bottom:1px solid rgba(255,255,255,.08)}
-  .brand .logo{width:26px;height:26px;border-radius:7px;background:linear-gradient(135deg,#6b86ff,#3b57e0);display:grid;place-items:center;font-weight:700;font-size:14px}
-  .brand b{font-size:15px;letter-spacing:.3px}
-  .brand small{color:#8a94a6;font-size:11px;margin-left:auto}
-  .nav{padding:18px 12px;flex:1}
-  .nav .label{color:#6b7484;font-size:11px;padding:0 10px;margin:16px 0 8px;letter-spacing:.5px}
-  .nav a{display:flex;align-items:center;gap:10px;color:#c9cdd4;padding:10px 12px;border-radius:8px;margin-bottom:4px;transition:.15s}
-  .nav a:hover{background:rgba(255,255,255,.06);color:#fff}
-  .nav a.active{background:var(--brand);color:#fff;font-weight:600}
-  .nav a .ic{width:18px;text-align:center;opacity:.9}
-  .side-foot{padding:16px 22px;border-top:1px solid rgba(255,255,255,.08);color:#6b7484;font-size:11px}
-  /* 主区 */
-  .main{flex:1;min-width:0}
-  .topbar{height:64px;background:var(--panel);border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 32px;gap:8px}
-  .topbar .crumb{color:var(--muted)}
-  .topbar .crumb b{color:var(--ink)}
-  .topbar .right{margin-left:auto;display:flex;align-items:center;gap:14px}
-  .badge{background:var(--brand-soft);color:var(--brand);padding:4px 10px;border-radius:20px;font-size:12px}
-  .content{max-width:920px;margin:0 auto;padding:36px 32px 64px}
-  h1{font-size:24px;font-weight:600;margin-bottom:6px}
-  .sub{color:var(--muted);margin-bottom:28px}
-  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:24px;margin-bottom:20px}
-  .card h2{font-size:16px;font-weight:600;margin-bottom:6px;display:flex;align-items:center;gap:8px}
-  .card h2::before{content:"";width:3px;height:15px;background:var(--brand);border-radius:2px}
-  .card .desc{color:var(--muted);font-size:13px;margin-bottom:20px}
-  label{display:block;font-size:13px;font-weight:600;margin-bottom:8px}
-  .row{display:flex;gap:12px;flex-wrap:wrap}
-  input[type=text]{flex:1;min-width:220px;height:40px;border:1px solid var(--line);border-radius:8px;padding:0 12px;font-size:14px;font-family:inherit;outline:none;transition:.15s}
-  input[type=text]:focus{border-color:var(--brand);box-shadow:0 0 0 3px var(--brand-soft)}
-  button{height:40px;padding:0 18px;border:none;border-radius:8px;background:var(--brand);color:#fff;font-size:14px;font-weight:600;cursor:pointer;font-family:inherit;transition:.15s}
-  button:hover{background:var(--brand-hover)}
-  button.ghost{background:var(--panel);color:var(--ink);border:1px solid var(--line)}
-  button.ghost:hover{border-color:var(--brand);color:var(--brand)}
-  button.danger{background:#fff;color:var(--danger);border:1px solid var(--line);height:30px;padding:0 12px;font-size:12px}
-  button.danger:hover{background:#fff2f0;border-color:var(--danger)}
-  button:disabled{opacity:.55;cursor:not-allowed}
-  /* key 结果 */
-  .result{display:none;margin-top:22px;border:1px solid #b7d6ff;background:#f4f8ff;border-radius:10px;padding:18px}
-  .result.show{display:block}
-  .result .hint{color:#1a5fc9;font-size:13px;margin-bottom:10px;display:flex;align-items:center;gap:6px}
-  .keybox{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #d6e2ff;border-radius:8px;padding:10px 12px}
-  .keybox code{flex:1;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:13px;color:#1d2129;word-break:break-all;user-select:all}
-  /* 表格 */
-  table{width:100%;border-collapse:collapse;font-size:13px}
-  th,td{text-align:left;padding:12px 10px;border-bottom:1px solid var(--line)}
-  th{color:var(--muted);font-weight:500;font-size:12px}
-  tr:last-child td{border-bottom:none}
-  .dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ok);margin-right:6px}
-  .dot.off{background:var(--muted)}
-  .mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--muted)}
-  .empty{text-align:center;color:var(--muted);padding:28px 0}
-  /* 提示条 */
-  .toast{position:fixed;right:24px;bottom:24px;background:var(--ink);color:#fff;padding:12px 18px;border-radius:8px;font-size:13px;box-shadow:var(--shadow);opacity:0;transform:translateY(8px);pointer-events:none;transition:.2s;z-index:9}
-  .toast.show{opacity:1;transform:none}
-  .toast.err{background:var(--danger)}
-  .notice{background:#fffbe8;border:1px solid #ffe58f;color:#8c6d1f;padding:12px 14px;border-radius:8px;font-size:12px;margin-bottom:20px}
-  code.inline{background:#f2f3f5;padding:2px 6px;border-radius:4px;font-size:12px}
-  @media(max-width:720px){.side{display:none}.content{padding:24px 16px}.topbar{padding:0 16px}}
+:root{
+  --bg:#171717; --side:#1a1a1a; --panel:#2b2b2b; --panel2:#303030;
+  --line:#3a3a3a; --ink:#f2f2f2; --muted:#9a9a9a; --dim:#6f6f6f;
+  --brand:#4d6bfe; --brand-soft:rgba(77,107,254,.16); --danger:#f05c5c;
+  --ok:#3ecf8e; --warn:#ffb020; --chart:#ff8c42;
+  --radius:10px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+     color:var(--ink);background:var(--bg);font-size:14px;line-height:1.6;-webkit-font-smoothing:antialiased}
+a{color:var(--brand);text-decoration:none}
+button{font-family:inherit;cursor:pointer}
+.mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+
+/* 登录页 */
+.auth{display:flex;align-items:center;justify-content:center;min-height:100vh;background:var(--bg)}
+.auth-card{width:400px;max-width:calc(100vw - 32px);background:var(--panel);border:1px solid var(--line);
+  border-radius:16px;padding:36px 32px}
+.auth-logo{display:flex;align-items:center;gap:10px;margin-bottom:28px}
+.auth-logo .logo{width:30px;height:30px;border-radius:8px;background:#fff;color:#111;display:grid;
+  place-items:center;font-weight:700;font-size:16px}
+.auth-logo b{font-size:18px;letter-spacing:.3px}
+.auth-tabs{display:flex;gap:20px;border-bottom:1px solid var(--line);margin-bottom:24px}
+.auth-tabs button{background:none;border:none;color:var(--muted);font-size:14px;padding:0 0 12px;position:relative}
+.auth-tabs button.active{color:var(--ink);font-weight:500}
+.auth-tabs button.active::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:#fff}
+.auth label{display:block;font-size:12px;color:var(--muted);margin:16px 0 6px}
+.auth input{width:100%;height:42px;background:#232323;border:1px solid var(--line);border-radius:8px;
+  color:var(--ink);padding:0 12px;font-size:14px;outline:none}
+.auth input:focus{border-color:#666}
+.auth-submit{width:100%;height:42px;margin-top:24px;border:none;border-radius:8px;background:#fff;color:#111;
+  font-size:14px;font-weight:500}
+.auth-submit:hover{background:#e6e6e6}
+.auth-hint{font-size:12px;color:var(--dim);margin-top:16px;text-align:center;line-height:1.7}
+
+/* 主布局 */
+.layout{display:flex;min-height:100vh}
+.side{width:208px;background:var(--side);border-right:1px solid #2a2a2a;flex-shrink:0;
+  display:flex;flex-direction:column;position:sticky;top:0;height:100vh}
+.brand{height:60px;display:flex;align-items:center;gap:9px;padding:0 20px;border-bottom:1px solid #2a2a2a}
+.brand .logo{width:24px;height:24px;border-radius:6px;background:#fff;color:#111;display:grid;
+  place-items:center;font-weight:700;font-size:13px}
+.brand b{font-size:15px;letter-spacing:.2px}
+.brand small{font-size:10px;color:var(--dim);border:1px solid var(--line);border-radius:4px;padding:1px 4px;margin-left:2px}
+.nav{padding:12px 10px;flex:1}
+.nav a{display:flex;align-items:center;gap:10px;color:#b8b8b8;padding:9px 12px;border-radius:7px;
+  margin-bottom:2px;font-size:13px;cursor:pointer;user-select:none}
+.nav a:hover{background:#262626;color:#fff}
+.nav a.active{background:#333;color:#fff}
+.nav a .ic{width:16px;text-align:center;font-size:14px;opacity:.85}
+.nav .sep{height:1px;background:#2a2a2a;margin:14px 12px}
+.side-foot{padding:12px 10px;border-top:1px solid #2a2a2a}
+.user-chip{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:7px;cursor:pointer}
+.user-chip:hover{background:#262626}
+.avatar{width:26px;height:26px;border-radius:50%;background:linear-gradient(135deg,#7b8cff,#4d6bfe);
+  display:grid;place-items:center;font-size:12px;color:#fff;font-weight:500;flex-shrink:0}
+.user-chip .nm{font-size:12px;color:#ddd;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.user-chip .out{margin-left:auto;color:var(--dim);font-size:11px}
+
+/* 主区 */
+.main{flex:1;min-width:0}
+.topbar{height:60px;border-bottom:1px solid #2a2a2a;display:flex;align-items:center;padding:0 36px}
+.topbar .crumb{color:var(--dim);font-size:13px}
+.topbar .crumb b{color:var(--ink);font-weight:500}
+.topbar .right{margin-left:auto;display:flex;align-items:center;gap:10px;font-size:12px;color:var(--muted)}
+.dot-live{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--ok);margin-right:5px}
+.content{max-width:1080px;margin:0 auto;padding:36px 36px 72px}
+.page{display:none}
+.page.active{display:block}
+h1{font-size:24px;font-weight:600;margin-bottom:6px}
+.sub{color:var(--muted);font-size:12px;margin-bottom:28px;line-height:1.7}
+
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:22px;margin-bottom:20px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.metric{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px}
+.metric .lbl{font-size:12px;color:var(--muted);margin-bottom:8px}
+.metric .val{font-size:26px;font-weight:600;letter-spacing:.3px}
+.metric .foot{font-size:11px;color:var(--dim);margin-top:6px}
+.stat-lg{display:flex;align-items:center;justify-content:space-between}
+.btn{height:34px;padding:0 14px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);
+  color:var(--ink);font-size:12px}
+.btn:hover{border-color:#666}
+.btn.primary{background:#fff;color:#111;border-color:#fff;font-weight:500}
+.btn.primary:hover{background:#e6e6e6}
+.btn.sm{height:28px;padding:0 10px;font-size:11px}
+.btn.danger{color:var(--danger)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+input[type=text],input[type=password]{height:38px;background:#232323;border:1px solid var(--line);
+  border-radius:7px;color:var(--ink);padding:0 11px;font-size:13px;outline:none}
+input[type=text]:focus{border-color:#666}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.spacer{flex:1}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th,td{text-align:left;padding:12px 10px;border-bottom:1px solid var(--line);vertical-align:middle}
+th{color:var(--muted);font-weight:500;font-size:11.5px}
+tr:last-child td{border-bottom:none}
+.empty{text-align:center;color:var(--dim);padding:34px 0}
+select{height:32px;background:var(--panel2);border:1px solid var(--line);border-radius:7px;
+  color:var(--ink);padding:0 8px;font-size:12px;outline:none}
+.pill{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11px}
+.pill.ok{background:rgba(62,207,142,.12);color:var(--ok)}
+.pill.off{background:#3a3a3a;color:var(--muted)}
+
+.chart-wrap{height:260px;position:relative;padding-left:44px;padding-bottom:22px}
+.chart-y{position:absolute;left:0;top:0;bottom:22px;width:40px;display:flex;flex-direction:column;
+  justify-content:space-between;color:var(--dim);font-size:11px;text-align:right}
+.chart-plot{position:relative;height:100%;border-bottom:1px solid var(--line);
+  border-left:1px solid var(--line);display:flex;align-items:flex-end;gap:6px;padding:0 8px}
+.gridline{position:absolute;left:0;right:0;border-top:1px dashed #333;pointer-events:none}
+.bar{flex:1;max-width:46px;background:var(--chart);border-radius:3px 3px 0 0;min-height:2px;
+  position:relative;z-index:1;transition:height .3s}
+.bar:hover{filter:brightness(1.15)}
+.chart-x{position:absolute;left:44px;right:0;bottom:0;display:flex;justify-content:space-between;
+  color:var(--dim);font-size:11px}
+.chart-head{display:flex;align-items:center;margin-bottom:18px}
+.chart-head .t{font-size:12px;color:var(--muted)}
+.chart-head .r{margin-left:auto;display:flex;gap:8px}
+
+.notice{background:#2a2a22;border:1px solid #4a4430;color:#d9c98a;padding:11px 14px;
+  border-radius:8px;font-size:12px;margin-bottom:20px;line-height:1.6}
+.toast{position:fixed;right:24px;bottom:24px;background:#eee;color:#111;padding:11px 16px;
+  border-radius:8px;font-size:12px;opacity:0;transform:translateY(8px);pointer-events:none;
+  transition:.2s;z-index:99}
+.toast.show{opacity:1;transform:none}
+.toast.err{background:var(--danger);color:#fff}
+.key-result{display:none;margin-top:18px;background:#22303a;border:1px solid #3a5a6e;
+  border-radius:10px;padding:16px}
+.key-result.show{display:block}
+.key-result .hint{color:#8fd0ff;font-size:12px;margin-bottom:10px}
+.key-result .box{display:flex;gap:8px;align-items:center;background:#1a2630;border:1px solid #35506a;
+  border-radius:7px;padding:9px 11px}
+.key-result code{flex:1;font-size:12px;word-break:break-all;color:#dfefff}
+pre{background:#1e1e1e;border:1px solid var(--line);border-radius:8px;padding:14px;
+  overflow:auto;font-size:12px;line-height:1.6;color:#d6d6d6;font-family:ui-monospace,Consolas,monospace}
+code.inline{background:#333;border-radius:4px;padding:1px 5px;font-size:12px}
+.docsec{margin-bottom:26px}
+.docsec h2{font-size:16px;font-weight:600;margin-bottom:10px;padding-left:10px;border-left:3px solid var(--brand)}
+.docsec p{color:var(--muted);font-size:13px;margin-bottom:12px}
+.docsec ul{padding-left:20px;color:var(--muted);font-size:13px;margin:8px 0}
+.docsec li{margin:4px 0}
+.tag{display:inline-block;background:#333;border:1px solid var(--line);border-radius:4px;
+  padding:1px 6px;font-size:11px;color:#cfcfcf;margin-right:6px}
+@media(max-width:820px){.grid2,.grid3{grid-template-columns:1fr}.side{width:60px}
+  .brand b,.nav a .tx,.side-foot{display:none}.content{padding:24px 18px}}
 </style>
 </head>
 <body>
-<div class="layout">
+
+<div class="auth" id="authView">
+  <div class="auth-card">
+    <div class="auth-logo"><span class="logo">S</span><b>SinAI</b><small style="color:var(--dim);font-size:11px;font-weight:400">开放平台</small></div>
+    <div class="auth-tabs">
+      <button id="tabLogin" class="active">登录</button>
+      <button id="tabReg">注册</button>
+    </div>
+    <label>用户名</label>
+    <input type="text" id="authUser" placeholder="3~20 位字母、数字、_ 或 -" autocomplete="username">
+    <label>密码</label>
+    <input type="password" id="authPass" placeholder="至少 6 位" autocomplete="current-password">
+    <button class="auth-submit" id="authSubmit">登录</button>
+    <div class="auth-hint" id="authHint">第一个注册的用户自动成为管理员</div>
+  </div>
+</div>
+
+<div class="layout" id="appView" style="display:none">
   <aside class="side">
-    <div class="brand"><span class="logo">S</span><b>SinAI Open</b><small>v1</small></div>
+    <div class="brand"><span class="logo">S</span><b>SinAI</b><small>开放平台</small></div>
     <nav class="nav">
-      <div class="label">开放平台</div>
-      <a href="#" class="active"><span class="ic">🔑</span>API Key 管理</a>
-      <a href="#" id="navDocs"><span class="ic">📘</span>接入文档</a>
-      <div class="label">账户</div>
-      <a href="#"><span class="ic">⚙️</span>设置</a>
+      <a data-page="usage" class="active"><span class="ic">◕</span><span class="tx">用量信息</span></a>
+      <a data-page="keys"><span class="ic">⚿</span><span class="tx">API keys</span></a>
+      <a data-page="topup"><span class="ic">＋</span><span class="tx">充值</span></a>
+      <a data-page="bills"><span class="ic">≡</span><span class="tx">账单</span></a>
+      <div class="sep"></div>
+      <a data-page="docs"><span class="ic">▤</span><span class="tx">接口文档</span></a>
+      <a href="https://api-docs.deepseek.com/zh-cn/" target="_blank"><span class="ic">↗</span><span class="tx">DeepSeek API 文档</span></a>
     </nav>
-    <div class="side-foot">SinAI · NumPy 从零实现</div>
+    <div class="side-foot">
+      <div class="user-chip" id="userChip">
+        <span class="avatar" id="avatar">U</span>
+        <span class="nm" id="userName">—</span>
+        <span class="out" id="logoutBtn">退出</span>
+      </div>
+    </div>
   </aside>
 
   <div class="main">
     <div class="topbar">
-      <div class="crumb">开放平台 / <b>API Key 管理</b></div>
-      <div class="right"><span class="badge" id="statusBadge">服务连接中…</span></div>
+      <div class="crumb">开放平台 / <b id="crumb">用量信息</b></div>
+      <div class="right"><span class="dot-live" id="liveDot"></span><span id="liveText">连接中…</span></div>
     </div>
-
     <div class="content">
-      <h1>API Key 管理</h1>
-      <p class="sub">创建 Key 后即可调用 SinAI 的对话与推理接口。请在控制台妥善保管，完整 Key 仅显示一次。</p>
 
-      <div class="notice">
-        ⚠️ 本服务是本机/内网应用层的 HTTP 服务，没有速率限制与 HTTPS。公网长期部署请放在 Nginx / 网关之后，并配合主 token 使用。
-      </div>
-
-      <div class="card">
-        <h2>创建 API Key</h2>
-        <p class="desc">填写一个便于辨认的名称，例如「我的网站」「测试脚本」。</p>
-        <div class="row">
-          <input type="text" id="keyName" placeholder="请输入 Key 名称" maxlength="40">
-          <input type="text" id="keyNote" placeholder="备注（可选）" maxlength="100">
-          <button id="btnCreate">创建 Key</button>
+      <section class="page active" id="page-usage">
+        <h1>用量信息</h1>
+        <p class="sub">本项目的 token 按字符计（字符级模型），数据为本地真实记录。</p>
+        <div class="grid2">
+          <div class="card stat-lg">
+            <div><div style="font-size:12px;color:var(--muted)">累计 Tokens</div>
+              <div style="font-size:26px;font-weight:600" id="mTotalTokens">0</div></div>
+            <button class="btn" onclick="go('topup')">去充值（演示）</button>
+          </div>
+          <div class="card stat-lg">
+            <div><div style="font-size:12px;color:var(--muted)">累计调用次数</div>
+              <div style="font-size:26px;font-weight:600" id="mTotalCalls">0</div></div>
+          </div>
         </div>
-        <div class="result" id="result">
-          <div class="hint">✅ 创建成功，请立即复制保存——关闭后无法再次查看完整 Key</div>
-          <div class="keybox"><code id="newKey"></code><button class="ghost" id="btnCopy">复制</button></div>
+        <div class="grid3" style="margin-bottom:20px">
+          <div class="metric"><div class="lbl">今日 Tokens</div><div class="val" id="mTodayTokens">0</div></div>
+          <div class="metric"><div class="lbl">今日请求次数</div><div class="val" id="mTodayCalls">0</div></div>
+          <div class="metric"><div class="lbl">计费金额（演示）</div><div class="val">¥<span id="mCost">0.00</span></div><div class="foot">仅展示，无真实扣费</div></div>
         </div>
-      </div>
-
-      <div class="card">
-        <h2>我的 Key</h2>
-        <p class="desc">
-          列表需要主 token 才能查看。若服务以主 token 启动，可在下方填入后刷新；
-          留空则尝试本机无鉴权读取。
-        </p>
-        <div class="row" style="margin-bottom:16px">
-          <input type="text" id="adminToken" placeholder="主 token（可选，仅用于列/删管理）">
-          <button class="ghost" id="btnRefresh">刷新列表</button>
+        <div class="card">
+          <div class="chart-head"><span class="t">Tokens 用量（按日）</span></div>
+          <div class="chart-wrap" id="chartWrap">
+            <div class="chart-y" id="chartY"></div>
+            <div class="chart-plot" id="chartPlot"></div>
+            <div class="chart-x" id="chartX"></div>
+          </div>
         </div>
-        <table>
-          <thead><tr><th>名称</th><th>Key</th><th>创建时间</th><th>状态</th><th>操作</th></tr></thead>
-          <tbody id="keyList"><tr><td colspan="5" class="empty">点击「刷新列表」查看</td></tr></tbody>
-        </table>
-      </div>
+        <div class="card">
+          <div class="chart-head"><span class="t">最近调用</span></div>
+          <table><thead><tr><th>时间</th><th>端点</th><th>模型</th><th>Prompt</th><th>Completion</th><th>Tokens</th></tr></thead>
+            <tbody id="usageRows"><tr><td colspan="6" class="empty">加载中…</td></tr></tbody></table>
+        </div>
+      </section>
 
-      <div class="card" id="docs">
-        <h2>快速接入</h2>
-        <p class="desc">用 OpenAI 兼容客户端，base_url 指向本服务，api_key 填你创建的 Key。</p>
-        <pre style="background:#f7f8fa;border:1px solid var(--line);border-radius:8px;padding:14px;overflow:auto;font-size:12px"><code>from openai import OpenAI
-client = OpenAI(base_url=location.origin + "/v1", api_key="sk-sinai-...")
+      <section class="page" id="page-keys">
+        <h1>API keys</h1>
+        <p class="sub">列表内是你的全部 API key。Key 仅在创建时可见可复制，请妥善保存，不要与他人共享或暴露在客户端代码中。单个账号最多保留 100 个 API Key。</p>
+        <div class="row" style="margin-bottom:18px">
+          <div class="spacer"></div>
+          <button class="btn" onclick="go('usage')">按 API Key 查看用量</button>
+          <button class="btn primary" id="createKeyBtn">创建 API key</button>
+        </div>
+        <div class="key-result" id="keyResult">
+          <div class="hint">✓ 创建成功，请立即复制保存——关闭后无法再次查看完整 Key</div>
+          <div class="box"><code id="newKeyValue"></code><button class="btn sm" id="copyKeyBtn">复制</button></div>
+        </div>
+        <div class="card" style="margin-top:18px">
+          <table><thead><tr><th>名称</th><th>Key</th><th>创建日期</th><th>最新使用</th><th>状态</th><th style="width:60px"></th></tr></thead>
+            <tbody id="keyRows"><tr><td colspan="6" class="empty">加载中…</td></tr></tbody></table>
+        </div>
+      </section>
+
+      <section class="page" id="page-topup">
+        <h1>充值</h1>
+        <div class="notice">这里只做页面演示：当前没有商户通道，不会发起任何真实支付或扣款。SinAI 是本地服务，本身免费。</div>
+        <div class="card" style="max-width:620px">
+          <div class="row" style="margin-bottom:20px">
+            <button class="btn primary" id="tabOnline">在线充值</button>
+            <button class="btn" id="tabCorp">对公汇款</button>
+          </div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:10px">支付金额</div>
+          <div class="row" id="amountRow" style="margin-bottom:22px"></div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:10px">支付方式</div>
+          <div class="row" style="flex-direction:column;align-items:stretch;gap:10px;margin-bottom:22px">
+            <button class="btn" style="text-align:left;height:44px;border-color:var(--brand)">支付宝　ALIPAY</button>
+            <button class="btn" style="text-align:left;height:44px">微信支付</button>
+          </div>
+          <button class="btn primary" style="width:100%;height:44px" id="payBtn">去支付</button>
+          <div style="text-align:center;color:var(--dim);font-size:11px;margin-top:14px">金额将充入当前账户（演示，不产生真实交易）</div>
+          <div style="color:var(--muted);font-size:12px;margin-top:30px;line-height:1.9">
+            提示：<br>1. 充值金额仅用于演示页面布局，本服务不接入支付。<br>
+            2. token 用量可在「用量信息」页查看真实数据。
+          </div>
+        </div>
+      </section>
+
+      <section class="page" id="page-bills">
+        <h1>账单</h1>
+        <p class="sub">本服务无商户通道，账单为静态演示数据。</p>
+        <div class="row" style="margin-bottom:18px">
+          <button class="btn primary">充值账单</button><button class="btn">赠送账单</button>
+          <div class="spacer"></div><button class="btn">退款管理</button><button class="btn">发票管理</button><button class="btn">导出</button>
+        </div>
+        <div class="card">
+          <table><thead><tr><th>订单编号</th><th>状态</th><th>金额</th><th>支付方式</th><th>创建时间</th></tr></thead>
+            <tbody id="billRows"></tbody></table>
+        </div>
+      </section>
+
+      <section class="page" id="page-docs">
+        <h1>接口文档</h1>
+        <p class="sub">SinAI API 与 OpenAI 格式兼容。把 base_url 指向本服务、api_key 填你创建的 Key 即可接入。</p>
+        <div class="docsec">
+          <h2>首次调用 API</h2>
+          <table style="max-width:640px"><thead><tr><th>参数</th><th>值</th></tr></thead><tbody>
+            <tr><td>base_url (OpenAI)</td><td><code class="inline">http://127.0.0.1:8765/v1</code></td></tr>
+            <tr><td>api_key</td><td>在「API keys」页创建的 <code class="inline">sk-sinai-...</code></td></tr>
+            <tr><td>model</td><td><code class="inline">sinai-chat</code>（普通）/ <code class="inline">sinai-reason</code>（深度思考）</td></tr>
+          </tbody></table>
+<pre style="margin-top:14px"><code>curl http://127.0.0.1:8765/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer ${SINAI_API_KEY}" \
+  -d '{
+        "model": "sinai-chat",
+        "messages": [
+          {"role": "system", "content": "你是一个助手"},
+          {"role": "user", "content": "水的化学式是什么"}
+        ],
+        "think_aloud": false,
+        "stream": false
+      }'</code></pre>
+<pre style="margin-top:12px"><code>from openai import OpenAI
+client = OpenAI(base_url="http://127.0.0.1:8765/v1", api_key="sk-sinai-...")
 res = client.chat.completions.create(
-    model="sinai-chat",
+    model="sinai-reason",
     messages=[{"role": "user", "content": "水的化学式是什么"}],
 )
-print(res.choices[0].message.content)</code></pre>
-      </div>
+print(res.choices[0].message.reasoning_content)  # 思考链
+print(res.choices[0].message.content)            # 答案</code></pre>
+        </div>
+        <div class="docsec">
+          <h2>端点一览</h2>
+          <table><thead><tr><th>方法</th><th>路径</th><th>说明</th><th>鉴权</th></tr></thead><tbody>
+            <tr><td><span class="tag">GET</span></td><td class="mono">/health</td><td>健康检查</td><td>会话/主 token</td></tr>
+            <tr><td><span class="tag">POST</span></td><td class="mono">/api/register</td><td>注册账号</td><td>公开</td></tr>
+            <tr><td><span class="tag">POST</span></td><td class="mono">/api/login</td><td>登录取会话 token</td><td>公开</td></tr>
+            <tr><td><span class="tag">POST</span></td><td class="mono">/api/newkey</td><td>创建 API Key</td><td>登录/主 token</td></tr>
+            <tr><td><span class="tag">GET</span></td><td class="mono">/api/keys</td><td>列出自己的 Key</td><td>登录/主 token</td></tr>
+            <tr><td><span class="tag">GET</span></td><td class="mono">/api/usage</td><td>Token 用量统计</td><td>登录/主 token</td></tr>
+            <tr><td><span class="tag">POST</span></td><td class="mono">/api/ask</td><td>混合应答</td><td>Key/会话/主 token</td></tr>
+            <tr><td><span class="tag">POST</span></td><td class="mono">/api/reason</td><td>思维链推理</td><td>Key/会话/主 token</td></tr>
+            <tr><td><span class="tag">GET</span></td><td class="mono">/v1/models</td><td>模型列表</td><td>Key/会话/主 token</td></tr>
+            <tr><td><span class="tag">POST</span></td><td class="mono">/v1/chat/completions</td><td>chat 请求（支持 stream）</td><td>Key/会话/主 token</td></tr>
+          </tbody></table>
+        </div>
+        <div class="docsec">
+          <h2>深度思考</h2>
+          <p>设置 <code class="inline">think_aloud: true</code> 或使用 <code class="inline">model: "sinai-reason"</code>，思考链出现在 <code class="inline">message.reasoning_content</code>（与 DeepSeek reasoner 同位置）。蒸馏样本只作风格示范，真实答案来自本地检索与内置常识。</p>
+        </div>
+        <div class="docsec">
+          <h2>token 计量说明</h2>
+          <p>本项目是字符级模型，1 token = 1 个字符。<code class="inline">usage</code> 按字符数计，与大模型 BPE token 不可直接对账。</p>
+        </div>
+      </section>
+
     </div>
   </div>
 </div>
@@ -155,95 +351,185 @@ print(res.choices[0].message.content)</code></pre>
 
 <script>
 const $ = id => document.getElementById(id);
-let toastTimer = null;
+const SESSION_KEY = "sinai_session";
+let token = sessionStorage.getItem(SESSION_KEY) || "";
+let me = null, usageData = null, authMode = "login", toastTimer = null;
+
 function toast(msg, err){
   const t = $('toast'); t.textContent = msg; t.className = 'toast show' + (err ? ' err' : '');
   clearTimeout(toastTimer); toastTimer = setTimeout(()=>t.className='toast', 2600);
 }
-function adminHeaders(){
-  const tok = $('adminToken').value.trim();
-  return tok ? {'Authorization':'Bearer ' + tok} : {};
+async function api(path, options){
+  const opt = options || {};
+  opt.headers = Object.assign({}, opt.headers || {});
+  if (token) opt.headers['Authorization'] = 'Bearer ' + token;
+  if (opt.body && typeof opt.body !== 'string') {
+    opt.headers['Content-Type'] = 'application/json';
+    opt.body = JSON.stringify(opt.body);
+  }
+  const r = await fetch(path, opt);
+  let d = {};
+  try { d = await r.json(); } catch(e) {}
+  if (!r.ok) throw new Error(d.error ? d.error.message : ('HTTP ' + r.status));
+  return d;
 }
+function fmt(n){ return Number(n||0).toLocaleString('zh-CN'); }
 function fmtTime(ts){
   if(!ts) return '—';
-  const d = new Date(ts*1000);
-  return d.toLocaleString('zh-CN',{hour12:false});
+  return new Date(ts*1000).toLocaleString('zh-CN',{hour12:false,month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
 }
-async function ping(){
-  try{
-    const r = await fetch('/health',{headers:adminHeaders()});
-    if(r.status === 401){ $('statusBadge').textContent = '● 服务正常（填主 token 可管理）'; return; }
-    const d = await r.json();
-    $('statusBadge').textContent = d.status === 'ok' ? '● 服务正常' : '服务异常';
-  }catch(e){ $('statusBadge').textContent = '○ 服务不可达'; }
+function esc(s){ return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+function setAuthMode(mode){
+  authMode = mode;
+  $('tabLogin').className = mode==='login' ? 'active' : '';
+  $('tabReg').className = mode==='reg' ? 'active' : '';
+  $('authSubmit').textContent = mode==='login' ? '登录' : '注册';
+  $('authHint').textContent = mode==='login'
+    ? '第一个注册的用户自动成为管理员；长 Key 只给程序调用，不用记。'
+    : '用户名 3~20 位，密码至少 6 位。首个账号为管理员。';
 }
-$('btnCreate').onclick = async ()=>{
-  const name = $('keyName').value.trim();
-  if(!name){ toast('请先填写 Key 名称', true); $('keyName').focus(); return; }
-  const btn = $('btnCreate'); btn.disabled = true; btn.textContent='创建中…';
+$('tabLogin').onclick = ()=>setAuthMode('login');
+$('tabReg').onclick = ()=>setAuthMode('reg');
+$('authSubmit').onclick = async ()=>{
+  const username = $('authUser').value.trim();
+  const password = $('authPass').value;
+  if(!username || !password){ toast('请填写账号和密码', true); return; }
+  const btn = $('authSubmit'); btn.disabled = true; btn.textContent = '请稍候…';
   try{
-    const r = await fetch('/api/newkey',{
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({name, note:$('keyNote').value.trim()})
-    });
-    const d = await r.json();
-    if(!r.ok) throw new Error(d.error ? d.error.message : ('HTTP '+r.status));
-    $('newKey').textContent = d.key;
-    $('result').classList.add('show');
-    $('keyName').value=''; $('keyNote').value='';
-    toast('Key 创建成功');
-    loadKeys();
-  }catch(e){ toast('创建失败：'+e.message, true); }
-  finally{ btn.disabled=false; btn.textContent='创建 Key'; }
+    const path = authMode==='login' ? '/api/login' : '/api/register';
+    const r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({username, password})});
+    let d={}; try{d=await r.json();}catch(e){}
+    if(!r.ok) throw new Error(d.error ? d.error.message : 'HTTP '+r.status);
+    token = d.token; sessionStorage.setItem(SESSION_KEY, token);
+    $('authPass').value = '';
+    enterApp();
+    toast(authMode==='login' ? '登录成功' : '注册成功，欢迎');
+  }catch(e){ toast((authMode==='login'?'登录':'注册')+'失败：'+e.message, true); }
+  finally{ btn.disabled=false; btn.textContent = authMode==='login'?'登录':'注册'; }
 };
-$('btnCopy').onclick = async ()=>{
-  const text = $('newKey').textContent;
-  try{ await navigator.clipboard.writeText(text); toast('已复制到剪贴板'); }
-  catch(e){
-    const ta=document.createElement('textarea'); ta.value=text; document.body.appendChild(ta);
-    ta.select(); document.execCommand('copy'); document.body.removeChild(ta); toast('已复制');
-  }
-};
-$('btnRefresh').onclick = loadKeys;
+function logout(){
+  api('/api/logout', {method:'POST', body:{}}).catch(()=>{});
+  token=''; sessionStorage.removeItem(SESSION_KEY); me=null;
+  $('appView').style.display='none'; $('authView').style.display='flex';
+}
+$('logoutBtn').onclick = logout;
+
+const TITLES = {usage:'用量信息', keys:'API keys', topup:'充值', bills:'账单', docs:'接口文档'};
+function go(page){
+  document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
+  $('page-'+page).classList.add('active');
+  document.querySelectorAll('.nav a[data-page]').forEach(a=>a.classList.toggle('active', a.dataset.page===page));
+  $('crumb').textContent = TITLES[page] || page;
+  if(page==='usage') loadUsage();
+  if(page==='keys') loadKeys();
+}
+
+async function loadUsage(){
+  try{
+    usageData = await api('/api/usage');
+    $('mTotalTokens').textContent = fmt(usageData.all_time.total_tokens);
+    $('mTotalCalls').textContent = fmt(usageData.all_time.calls);
+    $('mTodayTokens').textContent = fmt(usageData.today.total_tokens);
+    $('mTodayCalls').textContent = fmt(usageData.today.calls);
+    $('mCost').textContent = (usageData.all_time.total_tokens/1000000*2).toFixed(2);
+    renderChart(usageData.by_day || {});
+    const rows = usageData.recent || [];
+    $('usageRows').innerHTML = rows.length ? rows.map(r=>`<tr>
+      <td>${fmtTime(r.ts)}</td><td class="mono">${esc(r.endpoint)}</td><td>${esc(r.model)}</td>
+      <td>${fmt(r.prompt_tokens)}</td><td>${fmt(r.completion_tokens)}</td>
+      <td>${fmt(r.total_tokens)}</td></tr>`).join('') : '<tr><td colspan="6" class="empty">还没有调用记录，去 API keys 创建一个 Key 试试</td></tr>';
+  }catch(e){ toast('用量加载失败：'+e.message, true); }
+}
+function renderChart(byDay){
+  const days = Object.keys(byDay).sort();
+  const vals = days.map(d=>byDay[d].total_tokens);
+  const max = Math.max(1, ...vals);
+  $('chartY').innerHTML = [max, Math.round(max/2), 0].map(v=>`<span>${fmt(v)}</span>`).join('');
+  $('chartPlot').innerHTML = ['','',''].map((_,i)=>`<div class="gridline" style="top:${i*50}%"></div>`).join('')
+    + (days.length ? days.map((d,i)=>`<div class="bar" style="height:${Math.max(2,vals[i]/max*100)}%" title="${d}: ${fmt(vals[i])} tokens"></div>`).join('')
+      : '<div style="width:100%;align-self:center;text-align:center;color:var(--dim);font-size:12px">暂无数据</div>');
+  $('chartX').innerHTML = days.length ? `<span>${days[0]}</span><span>${days[days.length-1]}</span>` : '';
+}
+
 async function loadKeys(){
-  const tbody = $('keyList');
-  tbody.innerHTML = '<tr><td colspan="5" class="empty">加载中…</td></tr>';
   try{
-    const r = await fetch('/api/keys',{headers:adminHeaders()});
-    const d = await r.json();
-    if(!r.ok) throw new Error(d.error ? d.error.message : ('HTTP '+r.status));
-    if(!d.keys.length){ tbody.innerHTML='<tr><td colspan="5" class="empty">还没有 Key，先创建一个吧</td></tr>'; return; }
-    tbody.innerHTML = d.keys.map(k=>`
-      <tr>
-        <td>${escapeHtml(k.name)}${k.note?`<div style="color:var(--muted);font-size:11px">${escapeHtml(k.note)}</div>`:''}</td>
-        <td class="mono">${escapeHtml(k.masked||'')}</td>
-        <td>${fmtTime(k.created)}</td>
-        <td><span class="dot ${k.revoked?'off':''}"></span>${k.revoked?'已撤销':'正常'}</td>
-        <td>${k.revoked?'':`<button class="danger" data-name="${escapeAttr(k.name)}">撤销</button>`}</td>
-      </tr>`).join('');
-    tbody.querySelectorAll('button.danger').forEach(b=>{
-      b.onclick = ()=>revoke(b.dataset.name);
-    });
-  }catch(e){
-    tbody.innerHTML = `<tr><td colspan="5" class="empty">读取失败：${escapeHtml(e.message)}</td></tr>`;
-  }
+    const d = await api('/api/keys');
+    const rows = d.keys || [];
+    $('keyRows').innerHTML = rows.length ? rows.map(k=>`<tr>
+      <td>${esc(k.name)}${k.note?`<div style="color:var(--dim);font-size:11px">${esc(k.note)}</div>`:''}</td>
+      <td class="mono">${esc(k.masked||'')}</td>
+      <td>${fmtTime(k.created)}</td><td>${k.last_used?fmtTime(k.last_used):'—'}</td>
+      <td><span class="pill ${k.revoked?'off':'ok'}">${k.revoked?'已撤销':'正常'}</span></td>
+      <td>${k.revoked?'':`<button class="btn sm danger" data-name="${esc(k.name)}">撤销</button>`}</td>
+    </tr>`).join('') : '<tr><td colspan="6" class="empty">还没有 Key，点右上角「创建 API key」</td></tr>';
+    $('keyRows').querySelectorAll('button.danger').forEach(b=>{ b.onclick = ()=>revokeKey(b.dataset.name); });
+  }catch(e){ toast('Key 列表加载失败：'+e.message, true); }
 }
-async function revoke(name){
+$('createKeyBtn').onclick = async ()=>{
+  const name = prompt('给这个 Key 起个名字：');
+  if(!name || !name.trim()) return;
+  try{
+    const d = await api('/api/newkey', {method:'POST', body:{name:name.trim()}});
+    $('newKeyValue').textContent = d.key;
+    $('keyResult').classList.add('show');
+    toast('Key 创建成功'); loadKeys();
+  }catch(e){ toast('创建失败：'+e.message, true); }
+};
+$('copyKeyBtn').onclick = async ()=>{
+  const text = $('newKeyValue').textContent;
+  try{ await navigator.clipboard.writeText(text); toast('已复制'); }
+  catch(e){ const ta=document.createElement('textarea'); ta.value=text; document.body.appendChild(ta);
+    ta.select(); document.execCommand('copy'); document.body.removeChild(ta); toast('已复制'); }
+};
+async function revokeKey(name){
   if(!confirm('确定撤销 Key「'+name+'」？撤销后使用它的请求会立即失效。')) return;
-  try{
-    const r = await fetch('/api/revoke',{
-      method:'POST', headers:Object.assign({'Content-Type':'application/json'},adminHeaders()),
-      body: JSON.stringify({name})
-    });
-    const d = await r.json();
-    if(!r.ok) throw new Error(d.error ? d.error.message : ('HTTP '+r.status));
-    toast('已撤销'); loadKeys();
-  }catch(e){ toast('撤销失败：'+e.message, true); }
+  try{ await api('/api/revoke', {method:'POST', body:{name}}); toast('已撤销'); loadKeys(); }
+  catch(e){ toast('撤销失败：'+e.message, true); }
 }
-function escapeHtml(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
-function escapeAttr(s){return escapeHtml(s).replace(/'/g,'&#39;');}
-$('navDocs').onclick = e=>{ e.preventDefault(); $('docs').scrollIntoView({behavior:'smooth'}); };
-ping();
+
+let payAmount = 10;
+function renderAmounts(){
+  $('amountRow').innerHTML = [10,20,50,100,300,500].map(v=>
+    `<button class="btn ${v===payAmount?'primary':''}" data-v="${v}">¥${v}</button>`).join('')
+    + '<button class="btn" data-v="0">自定义</button><button class="btn" data-v="-1">查看价格</button>';
+  $('amountRow').querySelectorAll('button').forEach(b=>{
+    b.onclick = ()=>{ const v=Number(b.dataset.v); if(v>0){payAmount=v;renderAmounts();} else toast('演示页面：不接入真实支付'); };
+  });
+}
+renderAmounts();
+$('payBtn').onclick = ()=>toast('演示页面：不接入支付，无真实扣款');
+const BILLS = [
+  ['1792153854390FOQgzaFvxHudzn','成功','¥19','微信','2026-10-16 20:30:54'],
+  ['1792153710398FvlDKmYaggs2vmT','成功','¥1','微信','2026-10-16 20:28:30'],
+  ['1792153693348QBkZANLOmTmgDg','已取消','¥1','微信','2026-10-16 20:28:13'],
+  ['1792153571319AazQvvnGemuLuAQ','已取消','¥1','微信','2026-10-16 20:26:11'],
+];
+$('billRows').innerHTML = BILLS.map(b=>`<tr><td class="mono">${b[0]}</td>
+  <td><span class="pill ${b[1]==='成功'?'ok':'off'}">${b[1]}</span></td><td>${b[2]}</td>
+  <td>${b[3]}</td><td>${b[4]}</td></tr>`).join('');
+
+async function enterApp(){
+  $('authView').style.display='none'; $('appView').style.display='flex';
+  try{ me = await api('/api/me'); }catch(e){ me = {logged_in:false}; }
+  if(!me.logged_in){ logout(); return; }
+  $('userName').textContent = me.username;
+  $('avatar').textContent = me.username.charAt(0).toUpperCase();
+  go('usage');
+  api('/health').then(()=>{ $('liveText').textContent='服务正常'; $('liveDot').style.background='var(--ok)'; })
+    .catch(()=>{ $('liveText').textContent='服务不可达'; $('liveDot').style.background='var(--danger)'; });
+}
+document.querySelectorAll('.nav a[data-page]').forEach(a=>{ a.onclick = ()=>go(a.dataset.page); });
+
+(async function boot(){
+  if(!token){ $('authView').style.display='flex'; return; }
+  try{
+    const d = await api('/api/me');
+    if(d.logged_in) enterApp();
+    else { token=''; sessionStorage.removeItem(SESSION_KEY); $('authView').style.display='flex'; }
+  }catch(e){ $('authView').style.display='flex'; }
+})();
 </script>
 </body>
 </html>
