@@ -320,14 +320,13 @@ code.inline{background:#333;border-radius:4px;padding:1px 5px;font-size:12px}
 
       <section class="page" id="page-bills">
         <h1>账单</h1>
-        <p class="sub">本服务无商户通道，账单为静态演示数据。</p>
-        <div class="row" style="margin-bottom:18px">
-          <button class="btn primary">充值账单</button><button class="btn">赠送账单</button>
-          <div class="spacer"></div><button class="btn">退款管理</button><button class="btn">发票管理</button><button class="btn">导出</button>
-        </div>
+        <p class="sub">本服务暂未接入商户与计费通道，账单功能未开放。</p>
         <div class="card">
-          <table><thead><tr><th>订单编号</th><th>状态</th><th>金额</th><th>支付方式</th><th>创建时间</th></tr></thead>
-            <tbody id="billRows"></tbody></table>
+          <div class="empty" style="padding:60px 0">
+            <div style="font-size:40px;opacity:.35;margin-bottom:12px">◇</div>
+            <div style="font-size:15px;color:var(--ink);margin-bottom:6px">账单功能未开放</div>
+            <div style="font-size:12px;color:var(--dim)">当前不产生真实交易，也没有订单记录。Token 用量请在「用量信息」页查看。</div>
+          </div>
         </div>
       </section>
 
@@ -1014,16 +1013,6 @@ function renderAmounts(){
 }
 renderAmounts();
 $('payBtn').onclick = ()=>toast('演示页面：不接入支付，无真实扣款');
-const BILLS = [
-  ['1792153854390FOQgzaFvxHudzn','成功','¥19','微信','2026-10-16 20:30:54'],
-  ['1792153710398FvlDKmYaggs2vmT','成功','¥1','微信','2026-10-16 20:28:30'],
-  ['1792153693348QBkZANLOmTmgDg','已取消','¥1','微信','2026-10-16 20:28:13'],
-  ['1792153571319AazQvvnGemuLuAQ','已取消','¥1','微信','2026-10-16 20:26:11'],
-];
-$('billRows').innerHTML = BILLS.map(b=>`<tr><td class="mono">${b[0]}</td>
-  <td><span class="pill ${b[1]==='成功'?'ok':'off'}">${b[1]}</span></td><td>${b[2]}</td>
-  <td>${b[3]}</td><td>${b[4]}</td></tr>`).join('');
-
 async function enterApp(){
   $('authView').style.display='none'; $('appView').style.display='flex';
   try{ me = await api('/api/me'); }catch(e){ me = {logged_in:false}; }
