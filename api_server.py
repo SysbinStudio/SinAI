@@ -182,6 +182,8 @@ def make_handler(engine, token="", cors_origin="", key_store=None,
     """构造请求处理器类；依赖通过闭包注入，便于测试。"""
     expected_token = (token or "").strip()
     allow_origin = (cors_origin or "").strip()
+    # 支持逗号分隔多个来源；请求来源命中时回显它（"*" 则原样放行）
+    allow_origins = [o.strip() for o in allow_origin.split(",") if o.strip()]
     keys = key_store
     users = user_store
     usage = usage_store
@@ -195,13 +197,26 @@ def make_handler(engine, token="", cors_origin="", key_store=None,
             sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
 
         # ---------- 响应工具 ----------
+        def _cors_origin_for_request(self):
+            """按白名单回显请求来源；"*" 原样放行；未命中返回空（不加 CORS 头）。"""
+            if not allow_origins:
+                return ""
+            req = self.headers.get("Origin", "")
+            if "*" in allow_origins:
+                return "*"
+            if req and req in allow_origins:
+                return req
+            return ""
+
         def _send(self, status, payload, extra_headers=None):
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
-            if allow_origin:
-                self.send_header("Access-Control-Allow-Origin", allow_origin)
+            origin = self._cors_origin_for_request()
+            if origin:
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Access-Control-Allow-Credentials", "true")
                 self.send_header("Vary", "Origin")
                 self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
                 self.send_header("Access-Control-Allow-Headers",
@@ -326,8 +341,10 @@ def make_handler(engine, token="", cors_origin="", key_store=None,
         def _send_no_body(self, status):
             self.send_response(status)
             self.send_header("Content-Length", "0")
-            if allow_origin:
-                self.send_header("Access-Control-Allow-Origin", allow_origin)
+            origin = self._cors_origin_for_request()
+            if origin:
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Access-Control-Allow-Credentials", "true")
                 self.send_header("Vary", "Origin")
                 self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
                 self.send_header("Access-Control-Allow-Headers",
@@ -340,8 +357,10 @@ def make_handler(engine, token="", cors_origin="", key_store=None,
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-cache")
             self.send_header("Connection", "close")
-            if allow_origin:
-                self.send_header("Access-Control-Allow-Origin", allow_origin)
+            origin = self._cors_origin_for_request()
+            if origin:
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Access-Control-Allow-Credentials", "true")
                 self.send_header("Vary", "Origin")
             self.end_headers()
             for frame in frames:
@@ -354,8 +373,24 @@ def make_handler(engine, token="", cors_origin="", key_store=None,
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
-            if allow_origin:
-                self.send_header("Access-Control-Allow-Origin", allow_origin)
+            origin = self._cors_origin_for_request()
+            if origin:
+                self.send_header("Access-Control-Allow-Origin", origin)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _send_config_js(self):
+            """Serve 前端部署配置 web/config.js（与 console.html 同目录）。"""
+            try:
+                with open(project_path("web", "config.js"), "r", encoding="utf-8") as handle:
+                    content = handle.read()
+            except OSError:
+                content = "window.SINAI_CONFIG = window.SINAI_CONFIG || {apiBase:'',docApi:''};\n"
+            body = content.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/javascript; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-cache")
             self.end_headers()
             self.wfile.write(body)
 
@@ -378,6 +413,8 @@ def make_handler(engine, token="", cors_origin="", key_store=None,
                 return self._send_html(_load_console_page())
             if path in ("/vendor/marked.min.js", "/vendor/purify.min.js"):
                 return self._send_vendor(path.rsplit("/", 1)[-1])
+            if path == "/config.js":
+                return self._send_config_js()
             if not self._authorized():
                 return self._error(401, "unauthorized", "缺少或错误的 API token")
             if path == "/health":
@@ -735,6 +772,11 @@ def main(argv=None):
                         help=f"API token；也可设环境变量 {TOKEN_ENV}。留空则无鉴权")
     parser.add_argument("--cors-origin", default="",
                         help="CORS 允许来源，如 '*' 或 'https://example.com'；默认关闭")
+    parser.add_argument("--users-file", default="",
+                        help="账号文件路径（共享目录挂载点）；也可用环境变量 SINAI_USERS_FILE")
+    parser.add_argument("--shared-users", action="store_true",
+                        help="账号文件跨进程共享模式：校验前检测文件变动并重载；"
+                             "也可用环境变量 SINAI_USERS_SHARED=1")
     parser.add_argument("--device", choices=["cpu", "gpu"], default="cpu",
                         help="计算设备；gpu 需装 CuPy")
     parser.add_argument("--no-web", action="store_true",
@@ -757,8 +799,13 @@ def main(argv=None):
         return 2
 
     from sinai_nn.chat.keys import KeyStore
-    from sinai_nn.chat.users import UserStore
+    from sinai_nn.chat.users import UserStore, USERS_FILE_ENV, USERS_SHARED_ENV
     from sinai_nn.chat.usage import UsageStore
+    # 显式参数优先于环境变量，传给 UserStore
+    if args.users_file:
+        os.environ[USERS_FILE_ENV] = args.users_file
+    if args.shared_users:
+        os.environ[USERS_SHARED_ENV] = "1"
     key_store = KeyStore()
     user_store = UserStore()
     usage_store = UsageStore()
