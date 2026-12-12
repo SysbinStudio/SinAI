@@ -163,8 +163,10 @@ code.inline{background:#333;border-radius:4px;padding:1px 5px;font-size:12px}
 .docs-toc a.active{background:var(--brand-soft);color:#dfe6ff;border-left-color:var(--brand)}
 .docs-toc a.hide{display:none}
 .docs-body{flex:1;min-width:0}
-.docs-body h2{font-size:17px;font-weight:600;margin:30px 0 12px;scroll-margin-top:20px}
-.docs-body h2:first-child{margin-top:0}
+.doc-page{display:none}
+.doc-page.active{display:block}
+.doc-page>h1{font-size:21px;font-weight:600;margin:0 0 4px}
+.doc-page>.sub{margin-bottom:24px}
 .docs-body p{color:var(--muted);font-size:13px;margin-bottom:12px;line-height:1.8}
 .docs-body code.inline{background:#333;border-radius:4px;padding:1px 5px;font-size:12px;color:#dfe6ff}
 .docs-body table{margin:12px 0 18px}
@@ -329,8 +331,6 @@ code.inline{background:#333;border-radius:4px;padding:1px 5px;font-size:12px}
       </section>
 
       <section class="page" id="page-docs">
-        <h1>接口文档</h1>
-        <p class="sub">SinAI API 兼容 OpenAI 格式。按下面的步骤，用你创建的 Key 即可接入。</p>
         <div class="docs-layout">
           <aside class="docs-toc">
             <input class="docs-search" id="docSearch" placeholder="搜索文档…">
@@ -347,11 +347,14 @@ code.inline{background:#333;border-radius:4px;padding:1px 5px;font-size:12px}
             <a data-doc="doc-errors">错误码</a>
           </aside>
           <div class="docs-body">
-            <h2 id="doc-intro">简介</h2>
+            <section class="doc-page active" data-doc="doc-intro">
+            <h1>简介</h1>
             <p>SinAI 是一个从零用 NumPy 实现的字符级语言模型，配合本地知识库与混合检索提供问答能力。API 使用与 OpenAI 兼容的格式，因此你可以直接用 OpenAI SDK 或任何兼容客户端接入，无需额外适配。</p>
             <div class="callout">这是本地运行的小模型：答案来自内置常识、知识库检索与算式直算，思考链是流程轨迹的风格化展示。它不是通用大模型，复杂多跳问题请自行核对结果。</div>
 
-            <h2 id="doc-quick">快速开始</h2>
+            </section>
+            <section class="doc-page" data-doc="doc-quick">
+            <h1>快速开始</h1>
             <p>接入前先准备好三项配置：</p>
             <table><thead><tr><th>参数</th><th>值</th></tr></thead><tbody>
               <tr><td>base_url</td><td><code class="inline">http://127.0.0.1:8765/v1</code>（按你的部署地址替换）</td></tr>
@@ -406,7 +409,9 @@ console.log(data.choices[0].message.content);</code></pre></div>
             </div>
             <p><span class="step-n">3</span>查看响应：<code class="inline">choices[0].message.content</code> 是答案，<code class="inline">usage</code> 给出本次 token 数。</p>
 
-            <h2 id="doc-auth">鉴权方式</h2>
+            </section>
+            <section class="doc-page" data-doc="doc-auth">
+            <h1>鉴权方式</h1>
             <p>所有调用都要在请求头带 <code class="inline">Authorization: Bearer &lt;凭证&gt;</code>。不同凭证的权限不同：</p>
             <table><thead><tr><th>凭证</th><th>获取方式</th><th>可做的事</th></tr></thead><tbody>
               <tr><td>API Key</td><td>「API keys」页创建</td><td>调用 <code class="inline">/api/ask</code>、<code class="inline">/api/reason</code>、<code class="inline">/v1/chat/completions</code></td></tr>
@@ -415,7 +420,9 @@ console.log(data.choices[0].message.content);</code></pre></div>
             </tbody></table>
             <div class="callout warn">API Key 只能用来问答，不能管理账号资源（创建/撤销 Key、查看用量）。长 Key 是给程序用的，人只需记用户名密码登录控制台。</div>
 
-            <h2 id="doc-endpoints">端点一览</h2>
+            </section>
+            <section class="doc-page" data-doc="doc-endpoints">
+            <h1>端点一览</h1>
             <table><thead><tr><th>方法</th><th>路径</th><th>说明</th><th>鉴权</th></tr></thead><tbody>
               <tr><td><span class="tag">GET</span></td><td class="mono">/health</td><td>健康检查</td><td>会话/主 token</td></tr>
               <tr><td><span class="tag">POST</span></td><td class="mono">/api/register</td><td>注册账号</td><td>公开</td></tr>
@@ -430,7 +437,9 @@ console.log(data.choices[0].message.content);</code></pre></div>
               <tr><td><span class="tag">POST</span></td><td class="mono">/v1/chat/completions</td><td>对话补全（支持 stream）</td><td>Key/会话/主 token</td></tr>
             </tbody></table>
 
-            <h2 id="doc-chat">对话补全</h2>
+            </section>
+            <section class="doc-page" data-doc="doc-chat">
+            <h1>对话补全</h1>
             <p><code class="inline">POST /v1/chat/completions</code> 主要参数：</p>
             <table><thead><tr><th>参数</th><th>类型</th><th>说明</th></tr></thead><tbody>
               <tr><td>model</td><td>string</td><td><code class="inline">sinai-chat</code> 或 <code class="inline">sinai-reason</code></td></tr>
@@ -459,7 +468,9 @@ console.log(data.choices[0].message.content);</code></pre></div>
 }</code></pre></div>
             </div>
 
-            <h2 id="doc-reason">深度思考</h2>
+            </section>
+            <section class="doc-page" data-doc="doc-reason">
+            <h1>深度思考</h1>
             <p>用 <code class="inline">model: "sinai-reason"</code> 或请求里加 <code class="inline">think_aloud: true</code> 即可开启。思考链出现在 <code class="inline">message.reasoning_content</code>，答案仍在 <code class="inline">content</code>。</p>
             <div class="codeblock" data-code>
               <div class="codebar">
@@ -476,10 +487,14 @@ print(res.choices[0].message.content)            # 答案</code></pre></div>
             </div>
             <div class="callout">思考链是把检索与推理轨迹渲染成第一人称独白，只影响"怎么说"，不改变答案来源。蒸馏样本来自 DeepSeek，但真实答案仍由本地检索与内置常识给出。</div>
 
-            <h2 id="doc-usage">Token 计量</h2>
+            </section>
+            <section class="doc-page" data-doc="doc-usage">
+            <h1>Token 计量</h1>
             <p>本项目是字符级模型，1 token = 1 个字符。每次问答的 <code class="inline">prompt_tokens</code> 与 <code class="inline">completion_tokens</code> 都按字符数统计，并记入「用量信息」页。这与大模型的 BPE token 不是同一口径，不能直接对账。</p>
 
-            <h2 id="doc-errors">错误码</h2>
+            </section>
+            <section class="doc-page" data-doc="doc-errors">
+            <h1>错误码</h1>
             <table><thead><tr><th>状态</th><th>code</th><th>说明</th></tr></thead><tbody>
               <tr><td>400</td><td class="mono">bad_request</td><td>参数缺失或格式错误</td></tr>
               <tr><td>401</td><td class="mono">unauthorized</td><td>缺少或错误的凭证</td></tr>
@@ -489,6 +504,7 @@ print(res.choices[0].message.content)            # 答案</code></pre></div>
               <tr><td>429</td><td class="mono">rate_limited</td><td>触发限流，稍后重试</td></tr>
               <tr><td>500</td><td class="mono">internal_error</td><td>服务内部错误</td></tr>
             </tbody></table>
+            </section>
           </div>
         </div>
       </section>
@@ -672,12 +688,13 @@ async function enterApp(){
 }
 document.querySelectorAll('.nav a[data-page]').forEach(a=>{ a.onclick = ()=>go(a.dataset.page); });
 
-// ---- 接口文档：章节目录跳转 / 搜索 / 代码块 Tab 与复制 ----
+// ---- 接口文档：左侧切换整篇文档 / 搜索 / 代码块 Tab 与复制 ----
 document.querySelectorAll('.docs-toc a[data-doc]').forEach(a=>{
   a.onclick = ()=>{
     document.querySelectorAll('.docs-toc a[data-doc]').forEach(x=>x.classList.toggle('active', x===a));
-    const target = $(a.dataset.doc);
-    if (target) target.scrollIntoView({behavior:'smooth', block:'start'});
+    document.querySelectorAll('.doc-page').forEach(p=>p.classList.toggle('active', p.dataset.doc===a.dataset.doc));
+    document.querySelector('.content').scrollTop = 0;
+    window.scrollTo(0,0);
   };
 });
 $('docSearch').oninput = (e)=>{
