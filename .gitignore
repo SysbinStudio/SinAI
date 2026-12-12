@@ -38,6 +38,10 @@ docs/data/docs.json
 docs/data/revisions.json
 docs/data/.htaccess
 
+# PHP 文档后台运行时数据：pages/*.md 由 seed.php 生成、管理员可在线改，history 是历史版本
+# 首次启动跑 `php docs-php/seed.php` 导入种子（已有内容会跳过，不覆盖在线修改）
+docs-php/data/
+
 # VS Code 解释器路径是本机专属的，不入库
 .vscode/settings.json
 

@@ -163,10 +163,6 @@ code.inline{background:#333;border-radius:4px;padding:1px 5px;font-size:12px}
 .docs-toc a.active{background:var(--brand-soft);color:#dfe6ff;border-left-color:var(--brand)}
 .docs-toc a.hide{display:none}
 .docs-body{flex:1;min-width:0}
-.doc-page{display:none}
-.doc-page.active{display:block}
-.doc-page>h1{font-size:21px;font-weight:600;margin:0 0 4px}
-.doc-page>.sub{margin-bottom:24px}
 .docs-body h3{font-size:14px;font-weight:600;color:var(--ink);margin:20px 0 8px}
 .docs-body p{color:var(--muted);font-size:13px;margin-bottom:12px;line-height:1.8}
 .docs-body code.inline{background:#333;border-radius:4px;padding:1px 5px;font-size:12px;color:#dfe6ff}
@@ -190,12 +186,56 @@ code.inline{background:#333;border-radius:4px;padding:1px 5px;font-size:12px}
   border-radius:5px;padding:3px 9px;margin-left:10px}
 .codebar .cp:hover{color:#fff;border-color:#666}
 .codeblock pre{border:none;border-radius:0;background:transparent;margin:0}
-.codepane{display:none}
-.codepane.active{display:block}
+/* 文档编辑后台 */
+.doc-tools{display:flex;gap:8px;margin-bottom:16px;align-items:center}
+.doc-tools .spacer{flex:1}
+.docs-toc .doc-new{width:100%;margin-top:10px}
+.doc-markdown h1{font-size:22px;font-weight:600;margin:0 0 6px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.doc-markdown h2{font-size:18px;font-weight:600;margin:26px 0 10px}
+.doc-markdown h3{font-size:15px;font-weight:600;margin:20px 0 8px;color:var(--ink)}
+.doc-markdown p{color:var(--muted);font-size:13px;margin-bottom:12px;line-height:1.85}
+.doc-markdown ul,.doc-markdown ol{padding-left:22px;color:var(--muted);font-size:13px;margin:8px 0 14px}
+.doc-markdown li{margin:5px 0;line-height:1.8}
+.doc-markdown strong,.doc-markdown b{color:var(--ink)}
+.doc-markdown code{background:#333;border-radius:4px;padding:1px 5px;font-size:12px;color:#dfe6ff;
+  font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.doc-markdown pre{background:#1e1e1e;border:1px solid var(--line);border-radius:8px;padding:14px 16px;
+  overflow:auto;margin:12px 0 18px}
+.doc-markdown pre code{background:none;padding:0;color:#cfd6e6;font-size:12.5px;line-height:1.7}
+.doc-markdown table{width:100%;border-collapse:collapse;margin:12px 0 18px;font-size:12.5px}
+.doc-markdown th,.doc-markdown td{border:1px solid var(--line);padding:8px 11px;text-align:left;vertical-align:top}
+.doc-markdown th{background:#262626;color:var(--ink);font-weight:600}
+.doc-markdown td{color:var(--muted)}
+.doc-markdown blockquote{background:var(--brand-soft);border-left:3px solid var(--brand);
+  border-radius:6px;padding:10px 14px;margin:12px 0 18px;color:#cdd6ff;font-size:12.5px}
+.doc-markdown hr{border:none;border-top:1px solid var(--line);margin:24px 0}
+.doc-empty{color:var(--dim);text-align:center;padding:60px 0;font-size:13px}
+/* 编辑器弹层 */
+.editor-mask{display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:100;
+  align-items:center;justify-content:center;padding:20px}
+.editor-mask.show{display:flex}
+.editor{width:860px;max-width:100%;max-height:92vh;background:var(--panel);border:1px solid var(--line);
+  border-radius:14px;display:flex;flex-direction:column;overflow:hidden}
+.editor header{display:flex;align-items:center;padding:16px 20px;border-bottom:1px solid var(--line)}
+.editor header h3{font-size:15px;font-weight:600}
+.editor header .x{margin-left:auto;background:none;border:none;color:var(--muted);font-size:22px;line-height:1}
+.editor .fields{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;padding:16px 20px 0}
+.editor .fields label{font-size:11px;color:var(--dim);display:block;margin-bottom:5px}
+.editor .fields input{width:100%;height:34px;background:#232323;border:1px solid var(--line);border-radius:6px;
+  color:var(--ink);padding:0 10px;font-size:13px;outline:none}
+.editor .fields input:focus{border-color:#666}
+.editor textarea{flex:1;min-height:340px;background:#1e1e1e;border:none;border-top:1px solid var(--line);
+  border-bottom:1px solid var(--line);color:#dfe6ff;padding:16px 20px;font-size:12.5px;line-height:1.7;
+  font-family:ui-monospace,SFMono-Regular,Consolas,monospace;resize:none;outline:none}
+.editor footer{display:flex;align-items:center;gap:10px;padding:14px 20px}
+.editor footer .hint{color:var(--dim);font-size:11.5px;margin-right:auto}
 @media(max-width:820px){.grid2,.grid3{grid-template-columns:1fr}.side{width:60px}
   .brand b,.nav a .tx,.side-foot{display:none}.content{padding:24px 18px}
-  .docs-layout{display:block}.docs-toc{width:100%;position:static;max-height:none;margin-bottom:20px}}
+  .docs-layout{display:block}.docs-toc{width:100%;position:static;max-height:none;margin-bottom:20px}
+  .editor .fields{grid-template-columns:1fr}}
 </style>
+<script src="/vendor/marked.min.js"></script>
+<script src="/vendor/purify.min.js"></script>
 </head>
 <body>
 
@@ -334,524 +374,18 @@ code.inline{background:#333;border-radius:4px;padding:1px 5px;font-size:12px}
         <div class="docs-layout">
           <aside class="docs-toc">
             <input class="docs-search" id="docSearch" placeholder="搜索文档…">
-            <div class="grp">开始使用</div>
-            <a data-doc="doc-intro" class="active">简介</a>
-            <a data-doc="doc-quick">快速开始</a>
-            <a data-doc="doc-auth">鉴权方式</a>
-            <a data-doc="doc-concepts">核心概念</a>
-            <a data-doc="doc-lang">多语言示例</a>
-            <div class="grp">API 参考</div>
-            <a data-doc="doc-endpoints">端点一览</a>
-            <a data-doc="doc-chat">对话补全</a>
-            <a data-doc="doc-models">模型列表</a>
-            <a data-doc="doc-ask">自定义问答</a>
-            <a data-doc="doc-reason-api">思维链推理</a>
-            <a data-doc="doc-reason">深度思考</a>
-            <a data-doc="doc-stream">流式输出</a>
-            <a data-doc="doc-prompt">提示词与背景注入</a>
-            <div class="grp">控制台</div>
-            <a data-doc="doc-account">账号与登录</a>
-            <a data-doc="doc-keys">API Key 管理</a>
-            <a data-doc="doc-usage-api">用量查询</a>
-            <a data-doc="doc-billing">计费说明</a>
-            <div class="grp">其他</div>
-            <a data-doc="doc-usage">Token 计量</a>
-            <a data-doc="doc-limits">限流与安全</a>
-            <a data-doc="doc-errors">错误码</a>
-            <a data-doc="doc-faq">常见问题</a>
-            <a data-doc="doc-glossary">术语表</a>
+            <div id="docsNav"></div>
+            <button class="btn sm doc-new" id="docNewBtn" style="display:none">＋ 新增文档</button>
           </aside>
           <div class="docs-body">
-            <section class="doc-page active" data-doc="doc-intro">
-            <h1>简介</h1>
-            <p>SinAI 是一个从零用 NumPy 实现的字符级语言模型，配合本地知识库与混合检索提供问答能力。API 使用与 OpenAI 兼容的格式，因此你可以直接用 OpenAI SDK 或任何兼容客户端接入，无需额外适配。</p>
-            <div class="callout">这是本地运行的小模型：答案来自内置常识、知识库检索与算式直算，思考链是流程轨迹的风格化展示。它不是通用大模型，复杂多跳问题请自行核对结果。</div>
-
-            <h3>它能做什么</h3>
-            <ul>
-              <li><b>中文问答与常识</b>：内置常识库覆盖数学、化学、编程、英语等高频问法。</li>
-              <li><b>算式直算</b>：识别纯算式并直接计算，不依赖生成。</li>
-              <li><b>知识库检索</b>：CrossWOZ 转成的知识条目配合 bigram 检索与主题门禁，减少串台。</li>
-              <li><b>思维链推理</b>：理解 → 拆检索词 → 查知识库/网页 → 筛证据 → 抽答案，过程可展示。</li>
-              <li><b>深度思考展示</b>：把推理轨迹渲染成第一人称独白，DeepSeek 风格。</li>
-            </ul>
-
-            <h3>它不擅长什么</h3>
-            <ul>
-              <li>多跳推理、需要长上下文连贯理解的任务。</li>
-              <li>开放性创作、复杂代码生成、事实性要求高的专业领域。</li>
-              <li>字符级模型没有真正的词/子词语义，输出长度与稳定性有限。</li>
-            </ul>
-
-            <h3>整体架构</h3>
-            <p>请求进入服务后按固定顺序路由：算式直算 → 内置常识 → 注入背景 → 知识库检索 → 语料兜底 → 模型生成 → 推理链路。命中即返回，不会继续往后走。</p>
-            <pre><code>客户端 → HTTP 服务(api_server.py) → 鉴权 → 路由层(chat.py)
-       → [算式 | 常识 | 知识库 | 生成 | 推理] → 用量记录 → 响应</code></pre>
-
-            </section>
-            <section class="doc-page" data-doc="doc-quick">
-            <h1>快速开始</h1>
-            <p>接入前先准备好三项配置：</p>
-            <table><thead><tr><th>参数</th><th>值</th></tr></thead><tbody>
-              <tr><td>base_url</td><td><code class="inline">http://127.0.0.1:8765/v1</code>（按你的部署地址替换）</td></tr>
-              <tr><td>api_key</td><td>在「API keys」页创建的 <code class="inline">sk-sinai-...</code></td></tr>
-              <tr><td>model</td><td><code class="inline">sinai-chat</code>（普通）/ <code class="inline">sinai-reason</code>（深度思考）</td></tr>
-            </tbody></table>
-            <p><span class="step-n">1</span>创建 API Key（见「API keys」页），完整 Key 只显示一次，请立即保存。</p>
-            <p><span class="step-n">2</span>设置环境变量 <code class="inline">SINAI_API_KEY</code>，然后发起一次对话请求：</p>
-            <div class="codeblock" data-code>
-              <div class="codebar">
-                <div class="tabs">
-                  <button class="active" data-tab="curl">curl</button>
-                  <button data-tab="python">Python</button>
-                  <button data-tab="node">Node.js</button>
-                </div>
-                <span class="lang">bash</span>
-                <button class="cp">复制</button>
-              </div>
-              <div class="codepane active" data-pane="curl"><pre><code>curl http://127.0.0.1:8765/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer ${SINAI_API_KEY}" \
-  -d '{
-        "model": "sinai-chat",
-        "messages": [
-          {"role": "user", "content": "水的化学式是什么"}
-        ],
-        "stream": false
-      }'</code></pre></div>
-              <div class="codepane" data-pane="python"><pre><code>from openai import OpenAI
-import os
-
-client = OpenAI(base_url="http://127.0.0.1:8765/v1",
-                api_key=os.environ["SINAI_API_KEY"])
-res = client.chat.completions.create(
-    model="sinai-chat",
-    messages=[{"role": "user", "content": "水的化学式是什么"}],
-)
-print(res.choices[0].message.content)</code></pre></div>
-              <div class="codepane" data-pane="node"><pre><code>const res = await fetch("http://127.0.0.1:8765/v1/chat/completions", {
-  method: "POST",
-  headers: {
-    "Content-Type": "application/json",
-    "Authorization": "Bearer " + process.env.SINAI_API_KEY
-  },
-  body: JSON.stringify({
-    model: "sinai-chat",
-    messages: [{ role: "user", content: "水的化学式是什么" }]
-  })
-});
-const data = await res.json();
-console.log(data.choices[0].message.content);</code></pre></div>
+            <div class="doc-tools" id="docTools" style="display:none">
+              <span class="tag" id="docGroupTag"></span>
+              <span class="mono" id="docIdTag" style="font-size:11px;color:var(--dim)"></span>
+              <div class="spacer"></div>
+              <button class="btn sm" id="docEditBtn">编辑</button>
+              <button class="btn sm danger" id="docDelBtn">删除</button>
             </div>
-            <p><span class="step-n">3</span>查看响应：<code class="inline">choices[0].message.content</code> 是答案，<code class="inline">usage</code> 给出本次 token 数。</p>
-
-            </section>
-            <section class="doc-page" data-doc="doc-auth">
-            <h1>鉴权方式</h1>
-            <p>所有调用都要在请求头带 <code class="inline">Authorization: Bearer &lt;凭证&gt;</code>。不同凭证的权限不同：</p>
-            <table><thead><tr><th>凭证</th><th>获取方式</th><th>可做的事</th></tr></thead><tbody>
-              <tr><td>API Key</td><td>「API keys」页创建</td><td>调用 <code class="inline">/api/ask</code>、<code class="inline">/api/reason</code>、<code class="inline">/v1/chat/completions</code></td></tr>
-              <tr><td>会话 token</td><td>登录 <code class="inline">/api/login</code> 返回</td><td>问答 + 管理自己的 Key 与用量</td></tr>
-              <tr><td>主 token</td><td>服务启动参数 <code class="inline">--token</code></td><td>全部权限，含管理员操作</td></tr>
-            </tbody></table>
-            <div class="callout warn">API Key 只能用来问答，不能管理账号资源（创建/撤销 Key、查看用量）。长 Key 是给程序用的，人只需记用户名密码登录控制台。</div>
-
-            </section>
-            <section class="doc-page" data-doc="doc-endpoints">
-            <h1>端点一览</h1>
-            <table><thead><tr><th>方法</th><th>路径</th><th>说明</th><th>鉴权</th></tr></thead><tbody>
-              <tr><td><span class="tag">GET</span></td><td class="mono">/health</td><td>健康检查</td><td>会话/主 token</td></tr>
-              <tr><td><span class="tag">POST</span></td><td class="mono">/api/register</td><td>注册账号</td><td>公开</td></tr>
-              <tr><td><span class="tag">POST</span></td><td class="mono">/api/login</td><td>登录取会话 token</td><td>公开</td></tr>
-              <tr><td><span class="tag">POST</span></td><td class="mono">/api/newkey</td><td>创建 API Key</td><td>登录/主 token</td></tr>
-              <tr><td><span class="tag">GET</span></td><td class="mono">/api/keys</td><td>列出自己的 Key</td><td>登录/主 token</td></tr>
-              <tr><td><span class="tag">POST</span></td><td class="mono">/api/revoke</td><td>撤销 Key</td><td>登录/主 token</td></tr>
-              <tr><td><span class="tag">GET</span></td><td class="mono">/api/usage</td><td>Token 用量统计</td><td>登录/主 token</td></tr>
-              <tr><td><span class="tag">POST</span></td><td class="mono">/api/ask</td><td>混合应答</td><td>Key/会话/主 token</td></tr>
-              <tr><td><span class="tag">POST</span></td><td class="mono">/api/reason</td><td>思维链推理</td><td>Key/会话/主 token</td></tr>
-              <tr><td><span class="tag">GET</span></td><td class="mono">/v1/models</td><td>模型列表</td><td>Key/会话/主 token</td></tr>
-              <tr><td><span class="tag">POST</span></td><td class="mono">/v1/chat/completions</td><td>对话补全（支持 stream）</td><td>Key/会话/主 token</td></tr>
-            </tbody></table>
-
-            </section>
-            <section class="doc-page" data-doc="doc-chat">
-            <h1>对话补全</h1>
-            <p><code class="inline">POST /v1/chat/completions</code> 主要参数：</p>
-            <table><thead><tr><th>参数</th><th>类型</th><th>说明</th></tr></thead><tbody>
-              <tr><td>model</td><td>string</td><td><code class="inline">sinai-chat</code> 或 <code class="inline">sinai-reason</code></td></tr>
-              <tr><td>messages</td><td>array</td><td>role 为 system / user / assistant 的消息列表</td></tr>
-              <tr><td>temperature</td><td>number</td><td>采样温度，默认 0.8</td></tr>
-              <tr><td>max_tokens</td><td>int</td><td>最大生成字符数</td></tr>
-              <tr><td>stream</td><td>bool</td><td>是否流式返回（SSE）</td></tr>
-              <tr><td>think_aloud</td><td>bool</td><td>为 true 时附带思考链</td></tr>
-            </tbody></table>
-            <div class="codeblock" data-code>
-              <div class="codebar">
-                <div class="tabs"><button class="active" data-tab="resp">响应示例</button></div>
-                <span class="lang">json</span>
-                <button class="cp">复制</button>
-              </div>
-              <div class="codepane active" data-pane="resp"><pre><code>{
-  "id": "chatcmpl-sinai",
-  "object": "chat.completion",
-  "model": "sinai-chat",
-  "choices": [{
-    "index": 0,
-    "message": {"role": "assistant", "content": "H₂O。"},
-    "finish_reason": "stop"
-  }],
-  "usage": {"prompt_tokens": 12, "completion_tokens": 4, "total_tokens": 16}
-}</code></pre></div>
-            </div>
-
-            </section>
-            <section class="doc-page" data-doc="doc-reason">
-            <h1>深度思考</h1>
-            <p>用 <code class="inline">model: "sinai-reason"</code> 或请求里加 <code class="inline">think_aloud: true</code> 即可开启。思考链出现在 <code class="inline">message.reasoning_content</code>，答案仍在 <code class="inline">content</code>。</p>
-            <div class="codeblock" data-code>
-              <div class="codebar">
-                <div class="tabs"><button class="active" data-tab="py">Python</button></div>
-                <span class="lang">python</span>
-                <button class="cp">复制</button>
-              </div>
-              <div class="codepane active" data-pane="py"><pre><code>res = client.chat.completions.create(
-    model="sinai-reason",
-    messages=[{"role": "user", "content": "水的化学式是什么"}],
-)
-print(res.choices[0].message.reasoning_content)  # 思考链
-print(res.choices[0].message.content)            # 答案</code></pre></div>
-            </div>
-            <div class="callout">思考链是把检索与推理轨迹渲染成第一人称独白，只影响"怎么说"，不改变答案来源。蒸馏样本来自 DeepSeek，但真实答案仍由本地检索与内置常识给出。</div>
-
-            </section>
-            <section class="doc-page" data-doc="doc-usage">
-            <h1>Token 计量</h1>
-            <p>本项目是字符级模型，1 token = 1 个字符。每次问答的 <code class="inline">prompt_tokens</code> 与 <code class="inline">completion_tokens</code> 都按字符数统计，并记入「用量信息」页。这与大模型的 BPE token 不是同一口径，不能直接对账。</p>
-
-            </section>
-            <section class="doc-page" data-doc="doc-errors">
-            <h1>错误码</h1>
-            <table><thead><tr><th>状态</th><th>code</th><th>说明</th></tr></thead><tbody>
-              <tr><td>400</td><td class="mono">bad_request</td><td>参数缺失或格式错误</td></tr>
-              <tr><td>401</td><td class="mono">unauthorized</td><td>缺少或错误的凭证</td></tr>
-              <tr><td>403</td><td class="mono">forbidden</td><td>凭证有效但权限不足</td></tr>
-              <tr><td>404</td><td class="mono">not_found</td><td>路径不存在或资源未找到</td></tr>
-              <tr><td>413</td><td class="mono">payload_too_large</td><td>请求体超过 64KB</td></tr>
-              <tr><td>429</td><td class="mono">rate_limited</td><td>触发限流，稍后重试</td></tr>
-              <tr><td>500</td><td class="mono">internal_error</td><td>服务内部错误</td></tr>
-            </tbody></table>
-
-            <h3>错误响应格式</h3>
-            <pre><code>{
-  "error": {
-    "code": "unauthorized",
-    "message": "缺少或错误的凭证"
-  }
-}</code></pre>
-            <p>所有错误都返回 HTTP 状态码 + 上面的 JSON 结构。<code class="inline">code</code> 供程序判断，<code class="inline">message</code> 供人阅读，不要依赖 message 文案做逻辑。</p>
-
-            </section>
-            <section class="doc-page" data-doc="doc-concepts">
-            <h1>核心概念</h1>
-            <p>理解下面几个概念，能帮你判断该用哪个端点、为什么这样路由。</p>
-
-            <h3>字符级模型</h3>
-            <p>SinAI 的词表以单个字符为单位（词表大小 2462），不是 BPE 子词。这意味着 1 token = 1 个字符，中文一个汉字就是一个 token。好处是词表极小、可完全从零训练；代价是语义粒度粗，长文本容易不稳定。</p>
-
-            <h3>混合应答路由</h3>
-            <p>问答不是纯生成，而是按优先级命中即返回：</p>
-            <table><thead><tr><th>顺序</th><th>环节</th><th>说明</th></tr></thead><tbody>
-              <tr><td>1</td><td>算式直算</td><td>纯算式交给计算器，结果确定，不走模型</td></tr>
-              <tr><td>2</td><td>内置常识</td><td>COMMON_SENSE 中的高频问答精确命中</td></tr>
-              <tr><td>3</td><td>注入背景</td><td>system 消息里用户明确提供的事实</td></tr>
-              <tr><td>4</td><td>知识库</td><td>bigram 检索 + 主题门禁，从 CrossWOZ 条目取答案</td></tr>
-              <tr><td>5</td><td>模型生成</td><td>字符级 Transformer 自回归生成</td></tr>
-              <tr><td>6</td><td>推理链路</td><td>前面都没命中且开启推理时，走证据检索与抽取</td></tr>
-            </tbody></table>
-
-            <h3>知识库与主题门禁</h3>
-            <p>知识条目来自 CrossWOZ 语料（38294 条）。检索要求问题与条目有 bigram 重叠且主题一致，避免"python 是什么"命中"车型是#CX"这类串台。内置常识只在得分接近最高分时才优先，否则让位给外部高分条目。</p>
-
-            <h3>思维链与自言自语</h3>
-            <p>推理链路按"理解 → 拆词 → 检索 → 筛证据 → 抽答案"执行，轨迹可返回。开启自言自语（默认）时，轨迹会用 DeepSeek 式第一人称独白渲染；蒸馏样本只作风格示范，不替代真实答案。</p>
-
-            </section>
-            <section class="doc-page" data-doc="doc-lang">
-            <h1>多语言示例</h1>
-            <p>下面给出几种常见语言的接入样例，都是非流式调用，替换 base_url 和 Key 即可运行。</p>
-
-            <h3>JavaScript / Node.js</h3>
-            <pre><code>const res = await fetch(BASE + "/v1/chat/completions", {
-  method: "POST",
-  headers: { "Content-Type": "application/json",
-             "Authorization": "Bearer " + KEY },
-  body: JSON.stringify({
-    model: "sinai-chat",
-    messages: [{ role: "user", content: "水的化学式是什么" }]
-  })
-});
-const data = await res.json();
-console.log(data.choices[0].message.content);</code></pre>
-
-            <h3>Java（标准库 HttpClient）</h3>
-            <pre><code>var body = """
-  {"model":"sinai-chat","messages":[{"role":"user","content":"你好"}]}
-  """;
-var req = HttpRequest.newBuilder(URI.create(BASE + "/v1/chat/completions"))
-  .header("Content-Type", "application/json")
-  .header("Authorization", "Bearer " + KEY)
-  .POST(HttpRequest.BodyPublishers.ofString(body)).build();
-var resp = HttpClient.newHttpClient().send(req, HttpResponse.BodyHandlers.ofString());
-System.out.println(resp.body());</code></pre>
-
-            <h3>PHP（cURL）</h3>
-            <pre><code>$ch = curl_init("http://127.0.0.1:8765/v1/chat/completions");
-curl_setopt_array($ch, [
-  CURLOPT_HTTPHEADER => ["Content-Type: application/json",
-                         "Authorization: Bearer " . $KEY],
-  CURLOPT_POST => true,
-  CURLOPT_POSTFIELDS => json_encode(["model" => "sinai-chat",
-    "messages" => [["role" => "user", "content" => "你好"]]]),
-  CURLOPT_RETURNTRANSFER => true,
-]);
-$data = json_decode(curl_exec($ch), true);
-echo $data["choices"][0]["message"]["content"];</code></pre>
-
-            <h3>Go</h3>
-            <pre><code>body, _ := json.Marshal(map[string]any{
-  "model": "sinai-chat",
-  "messages": []map[string]string{{"role": "user", "content": "你好"}},
-})
-req, _ := http.NewRequest("POST", BASE+"/v1/chat/completions", bytes.NewReader(body))
-req.Header.Set("Content-Type", "application/json")
-req.Header.Set("Authorization", "Bearer "+KEY)
-resp, _ := http.DefaultClient.Do(req)
-defer resp.Body.Close()</code></pre>
-            <div class="callout">只用 OpenAI SDK 最省事：把 base_url 指到 <code class="inline">/v1</code>、api_key 填 Key 即可，不必手写 HTTP。</div>
-
-            </section>
-            <section class="doc-page" data-doc="doc-models">
-            <h1>模型列表</h1>
-            <p><code class="inline">GET /v1/models</code> 返回当前服务可用的模型，格式与 OpenAI 一致。</p>
-            <pre><code>{
-  "object": "list",
-  "data": [
-    {"id": "sinai-chat",   "object": "model", "owned_by": "sinai"},
-    {"id": "sinai-reason", "object": "model", "owned_by": "sinai"}
-  ]
-}</code></pre>
-            <table><thead><tr><th>模型</th><th>用途</th><th>特点</th></tr></thead><tbody>
-              <tr><td>sinai-chat</td><td>普通问答</td><td>走混合应答路由，快速直接</td></tr>
-              <tr><td>sinai-reason</td><td>深度思考</td><td>额外走推理链路并在 reasoning_content 返回思考链</td></tr>
-            </tbody></table>
-            <p>两者底层是同一套权重（<code class="inline">chat_balanced.npz</code>），区别只在调用链，不是两份模型。模型名大小写敏感，写错会按默认模型处理。</p>
-
-            </section>
-            <section class="doc-page" data-doc="doc-ask">
-            <h1>自定义问答</h1>
-            <p><code class="inline">POST /api/ask</code> 是 SinAI 原生端点，比 OpenAI 格式多了几个本地参数，适合需要控制随机种子的场景。</p>
-            <h3>请求参数</h3>
-            <table><thead><tr><th>参数</th><th>类型</th><th>默认</th><th>说明</th></tr></thead><tbody>
-              <tr><td>question</td><td>string</td><td>必填</td><td>用户问题，≤2000 字</td></tr>
-              <tr><td>temperature</td><td>number</td><td>0.8</td><td>采样温度，越高越随机</td></tr>
-              <tr><td>seed</td><td>int</td><td>42</td><td>随机种子，相同种子结果可复现</td></tr>
-              <tr><td>max_new</td><td>int</td><td>30</td><td>最多生成字符数</td></tr>
-              <tr><td>instruction</td><td>string</td><td>—</td><td>额外提示词/背景，见「提示词与背景注入」</td></tr>
-            </tbody></table>
-            <pre><code>curl -X POST http://127.0.0.1:8765/api/ask \
-  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
-  -d '{"question":"水的化学式是什么","seed":42,"max_new":30}'</code></pre>
-            <h3>响应</h3>
-            <pre><code>{"answer": [["常识", "H₂O。"]]}</code></pre>
-            <p><code class="inline">answer</code> 是 <code class="inline">[来源, 文本]</code> 的列表，来源可能是常识 / 注入 / 知识库 / 语料 / 生成。<code class="inline">/v1/chat/completions</code> 会把这个结构包装成标准 message。</p>
-
-            </section>
-            <section class="doc-page" data-doc="doc-reason-api">
-            <h1>思维链推理</h1>
-            <p><code class="inline">POST /api/reason</code> 显式走推理链路，返回答案与完整轨迹。</p>
-            <h3>请求参数</h3>
-            <table><thead><tr><th>参数</th><th>类型</th><th>默认</th><th>说明</th></tr></thead><tbody>
-              <tr><td>question</td><td>string</td><td>必填</td><td>要推理的问题</td></tr>
-              <tr><td>use_web</td><td>bool</td><td>服务端配置</td><td>是否联网检索证据</td></tr>
-              <tr><td>instruction</td><td>string</td><td>—</td><td>注入背景，作为高可信证据</td></tr>
-            </tbody></table>
-            <pre><code>curl -X POST http://127.0.0.1:8765/api/reason \
-  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
-  -d '{"question":"用了什么框架","use_web":false}'</code></pre>
-            <h3>响应结构</h3>
-            <pre><code>{
-  "answer": "…",
-  "trace": [["理解", "…"], ["检索", "…"], ["证据", "…"]]
-}</code></pre>
-            <p><code class="inline">trace</code> 是 <code class="inline">[阶段, 描述]</code> 列表。GUI 里能用 <code class="inline">/trace</code> 回看上一轮轨迹；API 里直接读这个字段。</p>
-            <div class="callout warn">联网检索结果请自行核对来源。推理是流程编排，不是模型真的"想明白了"，多跳问题未必可靠。</div>
-
-            </section>
-            <section class="doc-page" data-doc="doc-stream">
-            <h1>流式输出</h1>
-            <p>在 <code class="inline">/v1/chat/completions</code> 里设置 <code class="inline">"stream": true</code>，服务以 SSE（Server-Sent Events）逐块返回，格式与 OpenAI 一致。</p>
-            <pre><code>curl -N http://127.0.0.1:8765/v1/chat/completions \
-  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
-  -d '{"model":"sinai-chat","stream":true,
-       "messages":[{"role":"user","content":"你好"}]}'</code></pre>
-            <h3>数据块格式</h3>
-            <pre><code>data: {"choices":[{"delta":{"content":"你"},"finish_reason":null}]}
-
-data: {"choices":[{"delta":{"content":"好"},"finish_reason":null}]}
-
-data: {"choices":[{"delta":{},"finish_reason":"stop"}]}
-
-data: [DONE]</code></pre>
-            <p>客户端按行读取，逐个解析 <code class="inline">data:</code> 后的 JSON，遇到 <code class="inline">[DONE]</code> 结束。深度思考时首块可能带 <code class="inline">reasoning_content</code>。</p>
-            <div class="callout">推理链路内部串行执行避免共享随机状态竞争，所以流式首字节会等检索完成后才出现，不是逐字实时生成。</div>
-
-            </section>
-            <section class="doc-page" data-doc="doc-prompt">
-            <h1>提示词与背景注入</h1>
-            <p>system 消息会被解析成三部分：<b>角色设定</b>、<b>事实背景</b>、<b>行为开关</b>。只有事实背景会作为证据参与回答。</p>
-            <h3>会被识别的内容</h3>
-            <table><thead><tr><th>类型</th><th>例子</th><th>效果</th></tr></thead><tbody>
-              <tr><td>角色设定</td><td>"你是一个谨慎的编程助手"</td><td>记录为人设，不当答案</td></tr>
-              <tr><td>行为约束</td><td>"用中文回答"、"只能访问工作区"</td><td>归为角色设定，不进证据</td></tr>
-              <tr><td>事实背景</td><td>"SinAI 是用 NumPy 从零写的"</td><td>注入为高可信证据</td></tr>
-              <tr><td>行为开关</td><td>"请一步一步思考"、"自言自语"</td><td>触发思考链，不当证据</td></tr>
-            </tbody></table>
-            <pre><code>{
-  "model": "sinai-chat",
-  "messages": [
-    {"role": "system", "content": "背景：SinAI 用 NumPy 从零实现"},
-    {"role": "user",   "content": "它是什么写的"}
-  ]
-}</code></pre>
-            <div class="callout warn">注入只对有实质内容的问题生效。像 "s"、"?" 这种没有实词的输入不会回显背景，会返回一句追问。这是为了防止提示词被原样当成答案吐出来。</div>
-
-            </section>
-            <section class="doc-page" data-doc="doc-account">
-            <h1>账号与登录</h1>
-            <p>控制台用用户名 + 密码注册登录，长 Key 只给程序调用，人不用记。</p>
-            <h3>注册</h3>
-            <pre><code>curl -X POST http://127.0.0.1:8765/api/register \
-  -H "Content-Type: application/json" \
-  -d '{"username":"alice","password":"secret123"}'
-→ {"token":"sess-…","username":"alice","is_admin":true}</code></pre>
-            <p>用户名 3~20 位（字母、数字、<code class="inline">_</code>、<code class="inline">-</code>），密码至少 6 位。<b>第一个注册的账号自动成为管理员。</b></p>
-            <h3>登录与会话</h3>
-            <pre><code>curl -X POST http://127.0.0.1:8765/api/login \
-  -H "Content-Type: application/json" \
-  -d '{"username":"alice","password":"secret123"}'
-→ {"token":"sess-…"}</code></pre>
-            <p>返回的会话 token 放在 <code class="inline">Authorization: Bearer</code> 头里调用管理端点。会话在浏览器存于 sessionStorage，关闭标签页需重新登录。</p>
-            <h3>当前身份</h3>
-            <p><code class="inline">GET /api/me</code> 返回 <code class="inline">{"logged_in":true,"username":"alice","is_admin":true}</code>；<code class="inline">POST /api/logout</code> 使会话失效。</p>
-            <div class="callout">密码用 PBKDF2 加盐哈希后存 <code class="inline">data/api_users.json</code>（已 gitignore），明文不落盘。首次注册请在你自己的服务器上做，别在公共实例上注册管理员。</div>
-
-            </section>
-            <section class="doc-page" data-doc="doc-keys">
-            <h1>API Key 管理</h1>
-            <p>Key 以 <code class="inline">sk-sinai-</code> 开头，只用来调用问答端点，不能管理账号资源。</p>
-            <h3>创建</h3>
-            <pre><code>curl -X POST http://127.0.0.1:8765/api/newkey \
-  -H "Authorization: Bearer $SESSION" -H "Content-Type: application/json" \
-  -d '{"name":"我的应用","note":"可选备注"}'
-→ {"name":"我的应用","key":"sk-sinai-…","masked":"sk-sinai-••••","created":…,
-   "message":"请立即保存，完整 Key 只显示这一次"}</code></pre>
-            <p>完整 Key <b>只返回这一次</b>，之后无法再查看。响应不含哈希与来源 IP。</p>
-            <h3>列出与撤销</h3>
-            <pre><code>GET  /api/keys                       → {"count":1,"keys":[…]}   # 脱敏列表
-POST /api/revoke  {"name":"我的应用"}  → {"name":"我的应用","revoked":true}</code></pre>
-            <p>普通用户只能看/撤自己的 Key，管理员可操作全部。撤销后使用该 Key 的请求立即返回 401。</p>
-            <h3>归属与用量</h3>
-            <p>每个 Key 归属创建它的账号，用它发起的问答用量会记到该账号下。Key 的 <code class="inline">last_used</code> 字段记录最近一次使用时间。</p>
-
-            </section>
-            <section class="doc-page" data-doc="doc-usage-api">
-            <h1>用量查询</h1>
-            <p><code class="inline">GET /api/usage</code> 返回当前账号（管理员为全部）的 token 用量统计。</p>
-            <pre><code>{
-  "all_time": {"total_tokens": 12345, "calls": 88},
-  "today":    {"total_tokens": 320,   "calls": 4},
-  "by_day":   {"2026-12-12": {"total_tokens": 320, "calls": 4}},
-  "recent":   [
-    {"ts": 1797…, "endpoint": "/v1/chat/completions",
-     "model": "sinai-chat", "prompt_tokens": 12,
-     "completion_tokens": 4, "total_tokens": 16}
-  ]
-}</code></pre>
-            <table><thead><tr><th>字段</th><th>说明</th></tr></thead><tbody>
-              <tr><td>all_time</td><td>累计 token 数与调用次数</td></tr>
-              <tr><td>today</td><td>今天的 token 数与调用次数（按服务器本地时间）</td></tr>
-              <tr><td>by_day</td><td>按日期分组的统计，供控制台画柱状图</td></tr>
-              <tr><td>recent</td><td>最近若干条调用明细</td></tr>
-            </tbody></table>
-            <p>记录最多保留 5000 条，落盘于 <code class="inline">data/api_usage.json</code>，重启服务仍保留。API Key 只能问答、不能查用量；要查用量请用登录会话或主 token。</p>
-
-            </section>
-            <section class="doc-page" data-doc="doc-billing">
-            <h1>计费说明</h1>
-            <div class="callout warn">当前控制台的「充值」「账单」是静态演示页面：没有接入商户，不产生真实交易，也不会真实扣费。</div>
-            <h3>计量口径</h3>
-            <p>用量按 token 统计，本项目是字符级模型，1 token = 1 个字符。<code class="inline">prompt_tokens</code> 是输入字符数，<code class="inline">completion_tokens</code> 是输出字符数，两者相加为 <code class="inline">total_tokens</code>。</p>
-            <h3>与大模型 token 的区别</h3>
-            <p>常见大模型用 BPE 子词切分，一个中文词可能算 1~2 个 token，一个英文单词可能拆成多段。本项目的 token 是不可再分的字符，因此数字不能直接与大模型的 BPE token 对账。</p>
-            <h3>价格展示</h3>
-            <p>控制台用量页按每百万 token 估算金额，仅为展示用途。实际部署若要做计费，请自行接入商户并在服务端按 <code class="inline">/api/usage</code> 的数据结算。</p>
-
-            </section>
-            <section class="doc-page" data-doc="doc-limits">
-            <h1>限流与安全</h1>
-            <h3>应用层限制</h3>
-            <table><thead><tr><th>限制</th><th>阈值</th></tr></thead><tbody>
-              <tr><td>请求体大小</td><td>≤ 64KB，超出返回 413</td></tr>
-              <tr><td>问题长度</td><td>≤ 2000 字</td></tr>
-              <tr><td>Key 数量</td><td>每个账号总量 ≤ 100</td></tr>
-              <tr><td>创建 Key 频率</td><td>同一 IP 每分钟 ≤ 5 个，超出返回 429</td></tr>
-              <tr><td>用量记录</td><td>最多 5000 条，循环覆盖旧记录</td></tr>
-            </tbody></table>
-            <h3>鉴权边界</h3>
-            <p>问答端点接受 API Key / 会话 token / 主 token；管理端点（建/列/撤 Key、看用量）只认会话或主 token。用 API Key 调管理端点会返回 403。</p>
-            <h3>公网部署建议</h3>
-            <ul>
-              <li>服务默认只监听 <code class="inline">127.0.0.1</code>，不要直接 <code class="inline">0.0.0.0</code> 暴露。</li>
-              <li>加 HTTPS：用 Caddy / Nginx 反代，或 Cloudflare Tunnel，证书放在网关层。</li>
-              <li>给创建 Key 的页面加登录，避免被刷。</li>
-              <li>这些是应用层轻量限制，挡不住蓄意攻击，请在网关层补充限流与 WAF。</li>
-            </ul>
-
-            </section>
-            <section class="doc-page" data-doc="doc-faq">
-            <h1>常见问题</h1>
-            <h3>问什么都回同一段提示词？</h3>
-            <p>早期版本的问题，已修复。行为约束句现在归为角色设定，不会当答案回显；无实词输入（如 "s"）会返回追问。</p>
-            <h3>Key 忘了怎么办？</h3>
-            <p>完整 Key 只显示一次，无法找回。撤销旧的、重新创建一个即可。旧 Key 撤销后立即失效。</p>
-            <h3>为什么相同问题答案不一样？</h3>
-            <p>生成分支用随机采样。<code class="inline">seed</code> 相同（默认 42）、<code class="inline">temperature</code> 相同即可复现；命中常识/算式则本就确定。</p>
-            <h3>怎么让回答带思考过程？</h3>
-            <p>用 <code class="inline">model: "sinai-reason"</code>、<code class="inline">think_aloud: true</code>，或在 system 里写"请一步一步思考"。思考链在 <code class="inline">reasoning_content</code>。</p>
-            <h3>加语料/知识要重新训练吗？</h3>
-            <p>不用。语料和知识库是运行时检索层，改完即时生效，不修改模型权重 <code class="inline">chat_balanced.npz</code>。</p>
-            <h3>用量数字和别家对不上？</h3>
-            <p>字符级 token 与 BPE token 口径不同，见「Token 计量」。这是正常差异，不是统计错误。</p>
-
-            </section>
-            <section class="doc-page" data-doc="doc-glossary">
-            <h1>术语表</h1>
-            <table><thead><tr><th>术语</th><th>含义</th></tr></thead><tbody>
-              <tr><td>字符级模型</td><td>以单个字符为词元的语言模型，本项目的底层模型</td></tr>
-              <tr><td>token</td><td>本项目中等于一个字符，是计量与生成的最小单位</td></tr>
-              <tr><td>混合应答</td><td>按算式→常识→注入→知识库→生成→推理的优先级路由</td></tr>
-              <tr><td>COMMON_SENSE</td><td>内置常识库，高频问答直接命中</td></tr>
-              <tr><td>bigram</td><td>相邻两字符组成的片段，用于知识库检索匹配</td></tr>
-              <tr><td>主题门禁</td><td>要求问题与知识条目主题一致才采用，防串台</td></tr>
-              <tr><td>思维链 / CoT</td><td>把推理过程展开成可读步骤或第一人称独白</td></tr>
-              <tr><td>reasoning_content</td><td>OpenAI 风格响应里承载思考链的字段</td></tr>
-              <tr><td>API Key</td><td><code class="inline">sk-sinai-</code> 前缀的程序调用凭证</td></tr>
-              <tr><td>会话 token</td><td><code class="inline">sess-</code> 前缀的登录态凭证</td></tr>
-              <tr><td>主 token</td><td>服务启动 <code class="inline">--token</code> 指定的管理员凭证</td></tr>
-              <tr><td>SSE</td><td>Server-Sent Events，流式输出使用的协议</td></tr>
-            </tbody></table>
-
-            </section>
+            <article class="doc-markdown" id="docContent"><div class="doc-empty">正在加载文档…</div></article>
           </div>
         </div>
       </section>
@@ -861,6 +395,24 @@ POST /api/revoke  {"name":"我的应用"}  → {"name":"我的应用","revoked":
 </div>
 
 <div class="toast" id="toast"></div>
+
+<!-- 文档编辑器（管理员） -->
+<div class="editor-mask" id="editorMask">
+  <div class="editor">
+    <header><h3 id="editorTitle">编辑文档</h3><button class="x" id="editorClose">×</button></header>
+    <div class="fields">
+      <div><label>页面 ID（英文/数字/_-，创建后不可改）</label><input id="edId" placeholder="doc-example"></div>
+      <div><label>标题</label><input id="edTitle" placeholder="文档标题"></div>
+      <div><label>分组</label><input id="edGroup" placeholder="开始使用 / API 参考 / 控制台 / 其他"></div>
+    </div>
+    <textarea id="edContent" spellcheck="false" placeholder="用 Markdown 编写。支持 ## 标题、表格、代码块、列表、引用等。"></textarea>
+    <footer>
+      <span class="hint">支持 Markdown · 保存前会自动存一份历史版本</span>
+      <button class="btn" id="editorCancel">取消</button>
+      <button class="btn primary" id="editorSave">保存</button>
+    </footer>
+  </div>
+</div>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -937,6 +489,7 @@ function go(page){
   $('crumb').textContent = TITLES[page] || page;
   if(page==='usage') loadUsage();
   if(page==='keys') loadKeys();
+  if(page==='docs') loadDocs();
 }
 
 async function loadUsage(){
@@ -1025,39 +578,154 @@ async function enterApp(){
 }
 document.querySelectorAll('.nav a[data-page]').forEach(a=>{ a.onclick = ()=>go(a.dataset.page); });
 
-// ---- 接口文档：左侧切换整篇文档 / 搜索 / 代码块 Tab 与复制 ----
-document.querySelectorAll('.docs-toc a[data-doc]').forEach(a=>{
-  a.onclick = ()=>{
-    document.querySelectorAll('.docs-toc a[data-doc]').forEach(x=>x.classList.toggle('active', x===a));
-    document.querySelectorAll('.doc-page').forEach(p=>p.classList.toggle('active', p.dataset.doc===a.dataset.doc));
+// ---- 接口文档：从 PHP 文档服务动态加载，管理员可在线增改 ----
+// 文档服务地址：默认同主机 8001 端口，可用 window.SINAI_DOC_API 覆盖（部署到别处时改这里）
+const DOC_API = window.SINAI_DOC_API || (location.protocol + '//' + location.hostname + ':8001/api.php');
+let docs = [], curDoc = null, docSearchTimer = null;
+
+async function docApi(action, options){
+  const opt = Object.assign({}, options || {});
+  opt.headers = Object.assign({}, opt.headers || {});
+  if (token) opt.headers['Authorization'] = 'Bearer ' + token;
+  if (opt.body && typeof opt.body !== 'string') {
+    opt.headers['Content-Type'] = 'application/json';
+    opt.body = JSON.stringify(opt.body);
+  }
+  const url = DOC_API + '?action=' + encodeURIComponent(action);
+  const r = await fetch(url, opt);
+  let d = {}; try { d = await r.json(); } catch(e) {}
+  if (!r.ok || d.ok === false) throw new Error(d.error ? d.error.message : ('HTTP ' + r.status));
+  return d;
+}
+
+function renderMd(md){
+  if (typeof marked === 'undefined') return '<div class="doc-empty">Markdown 渲染库未加载（/vendor/marked.min.js）</div>';
+  const html = marked.parse(md || '');
+  return (typeof DOMPurify !== 'undefined') ? DOMPurify.sanitize(html) : html;
+}
+
+function bindCodeCopy(){
+  document.querySelectorAll('#docContent pre').forEach(pre=>{
+    pre.style.cursor = 'pointer';
+    pre.title = '点击复制';
+    pre.onclick = async ()=>{
+      const text = pre.innerText;
+      try{ await navigator.clipboard.writeText(text); }
+      catch(e){ const ta=document.createElement('textarea'); ta.value=text; document.body.appendChild(ta);
+        ta.select(); document.execCommand('copy'); document.body.removeChild(ta); }
+      toast('代码已复制');
+    };
+  });
+}
+
+function renderNav(list){
+  const nav = $('docsNav');
+  const groups = [];
+  list.forEach(p=>{ if(!groups.includes(p.group||'其他')) groups.push(p.group||'其他'); });
+  nav.innerHTML = groups.map(g=>
+    '<div class="grp">' + esc(g) + '</div>' +
+    list.filter(p=>(p.group||'其他')===g).map(p=>
+      '<a data-doc="' + esc(p.id) + '">' + esc(p.title||p.id) + '</a>'
+    ).join('')
+  ).join('');
+  nav.querySelectorAll('a[data-doc]').forEach(a=>{
+    a.onclick = ()=>openDoc(a.dataset.doc);
+  });
+  nav.querySelectorAll('a[data-doc]').forEach(a=>a.classList.toggle('active', a.dataset.doc===(curDoc||'')));
+}
+
+async function loadDocs(){
+  try{
+    const d = await docApi('list');
+    docs = d.pages || [];
+    renderNav(docs);
+    const isAdmin = !!(me && me.is_admin);
+    $('docNewBtn').style.display = isAdmin ? 'block' : 'none';
+    if (docs.length) openDoc(docs[0].id);
+    else $('docContent').innerHTML = '<div class="doc-empty">还没有文档，管理员可点左侧「新增文档」创建第一篇。</div>';
+  }catch(e){
+    $('docContent').innerHTML = '<div class="doc-empty">文档服务不可用：' + esc(e.message)
+      + '<br>请确认 PHP 文档服务已在 8001 端口启动</div>';
+    $('docNewBtn').style.display = 'none';
+  }
+}
+
+async function openDoc(id){
+  try{
+    // get/search 等带额外 query 参数的请求直接拼 URL
+    const url = DOC_API + '?action=get&page=' + encodeURIComponent(id);
+    const r = await fetch(url, {headers: token ? {'Authorization':'Bearer '+token} : {}});
+    const dd = await r.json();
+    if (!r.ok || dd.ok===false) throw new Error(dd.error||'加载失败');
+    curDoc = id;
+    const meta = dd.meta || {};
+    $('docContent').innerHTML = renderMd(dd.content);
+    $('docGroupTag').textContent = meta.group || '文档';
+    $('docIdTag').textContent = id + (meta.modified ? ' · ' + String(meta.modified).slice(0,10) : '');
+    $('docTools').style.display = (me && me.is_admin) ? 'flex' : 'none';
+    document.querySelectorAll('#docsNav a[data-doc]').forEach(a=>a.classList.toggle('active', a.dataset.doc===id));
     document.querySelector('.content').scrollTop = 0;
-    window.scrollTo(0,0);
-  };
-});
+    bindCodeCopy();
+  }catch(e){ toast('文档加载失败：' + e.message, true); }
+}
+
 $('docSearch').oninput = (e)=>{
   const q = e.target.value.trim().toLowerCase();
-  document.querySelectorAll('.docs-toc a[data-doc]').forEach(a=>{
+  document.querySelectorAll('#docsNav a[data-doc]').forEach(a=>{
     a.classList.toggle('hide', !!q && !a.textContent.toLowerCase().includes(q));
   });
 };
-document.querySelectorAll('[data-code]').forEach(blk=>{
-  const langEl = blk.querySelector('.lang');
-  blk.querySelectorAll('.tabs button').forEach(btn=>{
-    btn.onclick = ()=>{
-      blk.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('active', b===btn));
-      blk.querySelectorAll('.codepane').forEach(p=>p.classList.toggle('active', p.dataset.pane===btn.dataset.tab));
-      if (langEl) langEl.textContent = ({curl:'bash', python:'python', node:'javascript', resp:'json', py:'python'})[btn.dataset.tab] || '';
-    };
-  });
-  const cp = blk.querySelector('.cp');
-  if (cp) cp.onclick = async ()=>{
-    const text = blk.querySelector('.codepane.active').textContent;
-    try{ await navigator.clipboard.writeText(text); }
-    catch(e){ const ta=document.createElement('textarea'); ta.value=text; document.body.appendChild(ta);
-      ta.select(); document.execCommand('copy'); document.body.removeChild(ta); }
-    cp.textContent='已复制'; setTimeout(()=>cp.textContent='复制', 1500);
-  };
-});
+
+// 编辑器
+let editingNew = false;
+function openEditor(doc){
+  editingNew = !doc;
+  $('editorTitle').textContent = doc ? '编辑文档' : '新增文档';
+  $('edId').value = doc ? doc.id : '';
+  $('edId').disabled = !!doc;
+  $('edTitle').value = doc ? (doc.meta?.title||doc.title||doc.id) : '';
+  $('edGroup').value = doc ? (doc.meta?.group||doc.group||'其他') : '其他';
+  $('edContent').value = doc ? (doc.rawContent||'') : '# 新文档\n\n开始编写…';
+  $('editorMask').classList.add('show');
+}
+function closeEditor(){ $('editorMask').classList.remove('show'); }
+$('editorClose').onclick = closeEditor;
+$('editorCancel').onclick = closeEditor;
+$('editorMask').onclick = (e)=>{ if(e.target===$('editorMask')) closeEditor(); };
+$('docNewBtn').onclick = ()=>openEditor(null);
+$('docEditBtn').onclick = async ()=>{
+  if(!curDoc) return;
+  try{
+    const r = await fetch(DOC_API + '?action=get&page=' + encodeURIComponent(curDoc),
+      {headers: token ? {'Authorization':'Bearer '+token} : {}});
+    const d = await r.json();
+    const meta = docs.find(p=>p.id===curDoc) || {};
+    openEditor({id:curDoc, title:meta.title, group:meta.group, rawContent:d.content});
+  }catch(e){ toast('读取文档失败：'+e.message, true); }
+};
+$('docDelBtn').onclick = async ()=>{
+  if(!curDoc) return;
+  if(!confirm('确定删除文档「'+curDoc+'」？历史版本也会一并删除，无法恢复。')) return;
+  try{
+    await docApi('delete', {method:'POST', body:{page:curDoc}});
+    toast('已删除'); curDoc=null; $('docTools').style.display='none'; loadDocs();
+  }catch(e){ toast('删除失败：'+e.message, true); }
+};
+$('editorSave').onclick = async ()=>{
+  const id = $('edId').value.trim();
+  const title = $('edTitle').value.trim();
+  const group = $('edGroup').value.trim() || '其他';
+  const content = $('edContent').value;
+  if(!id || !/^[A-Za-z0-9_-]{1,64}$/.test(id)){ toast('页面 ID 只能是字母、数字、_、-（1~64 位）', true); return; }
+  if(!content.trim()){ toast('文档内容不能为空', true); return; }
+  const btn = $('editorSave'); btn.disabled = true; btn.textContent = '保存中…';
+  try{
+    await docApi('save', {method:'POST', body:{page:id, title, group, content}});
+    closeEditor(); toast(editingNew ? '文档已创建' : '文档已保存');
+    await loadDocs(); openDoc(id);
+  }catch(e){ toast('保存失败：'+e.message, true); }
+  finally{ btn.disabled=false; btn.textContent='保存'; }
+};
 
 (async function boot(){
   if(!token){ $('authView').style.display='flex'; return; }

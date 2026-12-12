@@ -312,6 +312,46 @@ http://127.0.0.1:8765/console
 
 防护：Key 名称 1~40 字、总量 ≤100、同一 IP 每分钟最多创建 5 个（超出 429）；账号名 3~20 位、密码 ≥6 位。这些是应用层轻量限制，**挡不住蓄意攻击**；公网部署务必加网关鉴权/HTTPS。测试见 `tests/test_keys.py`、`tests/test_platform.py`（临时目录 + 假 engine，不加载真实模型）。另附 `web/newkey.php`：放到 PHP 站并把 `$SINAI_API` 指向本服务即可自助领 Key。
 
+### 后台文档系统（PHP 驱动，管理员在线增改）
+
+接口文档不是写死在网页里的，而是由一个独立的 **PHP 文档服务**管理，管理员可以在控制台「接口文档」页直接新增、编辑、删除文档，改动即时生效，无需改代码或重启。
+
+一键启动两个服务（Windows）：
+
+```
+start_platform.bat
+```
+
+它会启动 API 服务（8765）、先用 `php docs-php/seed.php` 导入 22 篇内置文档种子（已有内容会跳过，不覆盖你的在线修改），再启动 PHP 文档服务（8001）。也可手动：
+
+```bash
+# 终端 1：主 API
+python api_server.py --model checkpoints/chat_balanced.npz --port 8765 --token 你的密钥
+# 终端 2：PHP 文档服务（需 PHP 8.x）
+php docs-php/seed.php                       # 首次导入种子
+php -S 127.0.0.1:8001 -t docs-php
+```
+
+打开 `http://127.0.0.1:8765/console` → 用管理员账号登录 → 点左侧「接口文档」。管理员会看到「＋ 新增文档」按钮和每篇文档右上角的「编辑 / 删除」；普通用户只读。文档用 Markdown 编写，服务端用 `marked` 渲染、`DOMPurify` 净化。
+
+**存储**（都在 `docs-php/data/`，已 gitignore）：每篇是一个 `pages/<id>.md`（顶部 frontmatter 写 title / group / tags），索引在 `index.json`，每次保存前自动把旧版存入 `history/`（最多保留 20 版）。方案参考了文件型 Wiki（md + 索引 + 历史版本），全程 PHP 标准库实现，无框架、无数据库。
+
+**鉴权**：文档服务读主服务的 `data/api_users.json` 校验会话 token 与 `is_admin`，复用同一套登录，不用二次登录。读接口公开，写接口（save / delete）仅管理员可用；CORS 只允许本机 8765 / 8001 来源。文档服务地址默认 `http://<当前主机>:8001/api.php`，部署到别处可在页面里设 `window.SINAI_DOC_API` 覆盖。
+
+PHP 文档 API：
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `api.php?action=list` | 公开 | 文档列表（按分组/顺序） |
+| GET | `api.php?action=get&page=id` | 公开 | 读取一篇 Markdown（可 `&version=` 读历史） |
+| GET | `api.php?action=history&page=id` | 公开 | 历史版本列表 |
+| GET | `api.php?action=search&q=...` | 公开 | 全文搜索 |
+| GET | `api.php?action=me` | 会话 | 当前身份与是否管理员 |
+| POST | `api.php?action=save` | 管理员 | `{"page","title","group","tags","content"}` 保存/新增 |
+| POST | `api.php?action=delete` | 管理员 | `{"page"}` 删除（含历史版本） |
+
+> 文档服务只监听 `127.0.0.1:8001`，公网部署请放在网关后面并加 HTTPS；写接口虽有管理员校验，但没有做速率限制。种子内容与导入逻辑在 `docs-php/seed.php`，改内置默认文档改这里。
+
 ---
 
 ## 在 VS Code 里跑不起来？
@@ -371,6 +411,7 @@ SinAI/
 ├── MODEL_CARD.md                # 模型卡：能力边界与局限
 ├── CHANGELOG.md                 # 更新记录
 ├── start_chat.bat               # Windows 一键启动对话窗口
+├── start_platform.bat           # Windows 一键启动开放平台（API 8765 + 文档 PHP 8001）
 ├── .github/workflows/
 │   ├── tests.yml                # 每次 push/PR 自动跑测试
 │   ├── train-manual.yml         # 手动触发：短时段训练并上传模型
@@ -411,7 +452,13 @@ SinAI/
 │       └── usage.py             # Token 用量：按账号记录 / 统计汇总 / 明细
 ├── web/
 │   ├── console.html             # 开放平台控制台（登录/用量/Key/计费/文档，/console 提供）
-│   └── newkey.php               # 单文件 PHP：表单自助创建 Key
+│   ├── newkey.php               # 单文件 PHP：表单自助创建 Key
+│   └── vendor/                  # marked + DOMPurify：文档 Markdown 渲染（同源 serve）
+├── docs-php/                    # PHP 文档后台（参考文件型 Wiki，无框架）
+│   ├── api.php                  # 文档 CRUD API：list/get/history/search/save/delete + 管理员鉴权
+│   ├── seed.php                 # 22 篇内置文档种子（首次启动导入，--force 覆盖）
+│   ├── data/                    # 运行时数据（gitignore）：pages/*.md + index.json + history/
+│   └── vendor/                  # PHP 服务自带的 marked / DOMPurify 副本
 ├── docs/
 │   └── index.php                # 单文件文档系统（外部 JSON 配置）
 └── tests/
