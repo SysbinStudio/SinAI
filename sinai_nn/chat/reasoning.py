@@ -18,7 +18,10 @@ import re
 import unicodedata
 import urllib.parse
 
-from .data import KnowledgeRetriever, _bigrams, common_sense_answer, is_chitchat
+from .data import (
+    KnowledgeRetriever, _bigrams, common_sense_answer, greeting_reply,
+    is_chitchat, is_latin_heavy,
+)
 from .web import fetch_url, web_search
 
 _STOPWORDS = (
@@ -450,6 +453,19 @@ def reason(query, web_searcher=web_search, max_evidence=5, use_web=True,
         trace.append(("检索", "内置常识命中，跳过 Web"))
         trace.append(("综合", "引用 内置常识"))
         return common, trace
+
+    # 纯英文输入是中文字符级模型的分布外：Web 检索容易从无关网页里
+    # 捞出「You're welcome」这类拼凑句子，答非所问。放在内置常识之后，
+    # 让英文身份问法（what's your name）先命中再拦截。寒暄给中文对应句，
+    # 其余英文问题直接说明只支持中文，不让检索链继续跑。
+    greeting = greeting_reply(query)
+    if greeting:
+        trace.append(("理解", "识别为英文寒暄，直接回复"))
+        return greeting, trace
+    if is_latin_heavy(query):
+        trace.append(("理解", "纯英文输入，超出中文模型能力范围"))
+        return "我主要用中文对话。请用中文提问，或问我这个项目本身的问题。", trace
+
     effective_query = build_context_query(query, context)
     if effective_query != query:
         trace.append(("理解", f"问题类型：{question_type}（已带入对话上下文）"))

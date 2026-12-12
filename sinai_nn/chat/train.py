@@ -328,6 +328,13 @@ LOCATION_QUERY_HINTS = (
     "去", "订", "找",
 )
 
+# 生成结果里冒出的任务型问句碎片：用户在陈述/提问，模型却抛出
+# 「xx的价格多少？」「评分是几分？」这类 CrossWOZ 模板，明显答非所问。
+TASK_QUESTION_MARKERS = (
+    "价格多少", "多少钱", "几分", "评分是", "几点开门", "营业时间",
+    "有几个", "有什么菜", "怎么走", "离这里多远", "住几天",
+)
+
 
 def acceptable_generation(text, max_chars=60, query=None):
     """生成结果是否值得展示：干净、有开头、不循环重复、与输入相关。"""
@@ -345,6 +352,11 @@ def acceptable_generation(text, max_chars=60, query=None):
     # 输入没问地址/餐厅却吐出「xx(xx店)、xx周边」，直接挡掉
     if (query and any(marker in text for marker in LOCATION_TEMPLATE_MARKERS)
             and not any(hint in query for hint in LOCATION_QUERY_HINTS)):
+        return False
+    # 生成的是任务型问句碎片（「花椒风从鲜饭的价格多少？」）且输入并未问这些，挡掉
+    if (query and text.rstrip().endswith(("？", "?"))
+            and any(marker in text for marker in TASK_QUESTION_MARKERS)
+            and not any(hint in query for hint in LOCATION_QUERY_HINTS + ("价格", "多少钱", "评分"))):
         return False
     # 小模型容易把同一个词反复拼，比如「评分，评分，评分是4.5分」
     grams = [core[i:i + 2] for i in range(len(core) - 1)]
