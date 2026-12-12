@@ -30,16 +30,26 @@ const HISTORY_DIR = DATA_DIR . '/history';
 const INDEX_FILE  = DATA_DIR . '/index.json';
 const LOCK_FILE   = DATA_DIR . '/.lock';
 
-// 主服务的账号文件（复用会话与管理员标记）
-const SINAI_USERS = ROOT . '/../data/api_users.json';
+// 主服务的账号文件（复用会话与管理员标记）。
+// 本机默认 ROOT/../data/api_users.json；分离部署时用环境变量 SINAI_USERS_FILE
+// 指向共享目录挂载点（与 AI 服务器读写同一份文件）。
+$usersEnv = getenv('SINAI_USERS_FILE');
+define('SINAI_USERS', ($usersEnv !== false && trim($usersEnv) !== '')
+    ? $usersEnv
+    : ROOT . '/../data/api_users.json');
 
-// 只允许本机来源，防止被外部站点借 CORS 读取/写入
-const ALLOWED_ORIGINS = [
-    'http://127.0.0.1:8765',
-    'http://localhost:8765',
-    'http://127.0.0.1:8001',
-    'http://localhost:8001',
-];
+// CORS 允许来源：本机默认四个；分离部署时用环境变量 SINAI_CORS_ORIGINS
+// （逗号分隔，如 https://docs.example.com）覆盖，防止外部站点借 CORS 读写。
+$originsEnv = getenv('SINAI_CORS_ORIGINS');
+if ($originsEnv !== false && trim($originsEnv) !== '') {
+    define('ALLOWED_ORIGINS', array_values(array_filter(
+        array_map('trim', explode(',', $originsEnv)), static fn($o) => $o !== '')));
+} else {
+    define('ALLOWED_ORIGINS', [
+        'http://127.0.0.1:8765', 'http://localhost:8765',
+        'http://127.0.0.1:8001', 'http://localhost:8001',
+    ]);
+}
 
 header('Content-Type: application/json; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
@@ -47,7 +57,8 @@ header('X-Frame-Options: SAMEORIGIN');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 
 $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
-if (in_array($origin, ALLOWED_ORIGINS, true)) {
+if (in_array('*', ALLOWED_ORIGINS, true) ||
+    ($origin !== '' && in_array($origin, ALLOWED_ORIGINS, true))) {
     header('Access-Control-Allow-Origin: ' . $origin);
     header('Vary: Origin');
     header('Access-Control-Allow-Credentials: true');
@@ -229,6 +240,83 @@ function currentUser(): ?array
     return ['username' => $username, 'is_admin' => $isAdmin];
 }
 
+/* ---------- 账号：与 Python 主服务共用 data/api_users.json ---------- */
+
+/** 读取主服务账号文件 */
+function readUsers(): array
+{
+    if (!is_file(SINAI_USERS)) {
+        return ['users' => [], 'sessions' => []];
+    }
+    $data = json_decode((string) file_get_contents(SINAI_USERS), true);
+    if (!is_array($data)) {
+        return ['users' => [], 'sessions' => []];
+    }
+    return [
+        'users' => is_array($data['users'] ?? null) ? $data['users'] : [],
+        'sessions' => is_array($data['sessions'] ?? null) ? $data['sessions'] : [],
+    ];
+}
+
+/** 原子写回账号文件 */
+function writeUsers(array $data): void
+{
+    $json = json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    if ($json === false) {
+        fail(500, '账号数据编码失败');
+    }
+    $dir = dirname(SINAI_USERS);
+    if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
+        fail(500, '无法创建账号目录');
+    }
+    $tmp = SINAI_USERS . '.php-tmp.' . bin2hex(random_bytes(6));
+    if (@file_put_contents($tmp, $json, LOCK_EX) === false || !@rename($tmp, SINAI_USERS)) {
+        @unlink($tmp);
+        fail(500, '无法写入账号数据');
+    }
+}
+
+/** 与 Python 侧完全一致的 PBKDF2-HMAC-SHA256：200000 轮、32 字节、base64 */
+function passwordHash(string $password, string $saltBase64): string
+{
+    $salt = base64_decode($saltBase64, true);
+    if ($salt === false) {
+        return '';
+    }
+    return base64_encode(hash_pbkdf2('sha256', $password, $salt, 200000, 32, true));
+}
+
+/** 生成 sess- 会话 token（与 Python secrets.token_urlsafe(32) 等价） */
+function newSessionToken(): string
+{
+    return 'sess-' . rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+}
+
+function validUserName(string $name): bool
+{
+    $len = function_exists('mb_strlen') ? mb_strlen($name, 'UTF-8') : strlen($name);
+    return $len >= 3 && $len <= 20 && preg_match('/^[A-Za-z0-9_-]+$/', $name) === 1;
+}
+
+function publicUser(array $record): array
+{
+    return [
+        'username' => $record['username'],
+        'is_admin' => !empty($record['is_admin']),
+        'created' => $record['created'] ?? 0,
+    ];
+}
+
+/** 文档后台：任何已登录用户都可增删改文档（参考 WebWiki 的登录即可编辑） */
+function requireUser(): array
+{
+    $user = currentUser();
+    if ($user === null) {
+        fail(401, '请先登录后再编辑文档');
+    }
+    return $user;
+}
+
 function requireAdmin(): array
 {
     $user = currentUser();
@@ -236,7 +324,7 @@ function requireAdmin(): array
         fail(401, '请先登录 SinAI 控制台');
     }
     if (!$user['is_admin']) {
-        fail(403, '只有管理员可以编辑文档');
+        fail(403, '只有管理员可以执行此操作');
     }
     return $user;
 }
@@ -278,6 +366,80 @@ switch ($action) {
 
     case 'me':
         respond(['ok' => true, 'user' => currentUser()]);
+
+    /* ---------- 注册（公开，首个用户自动成为管理员） ---------- */
+    case 'register':
+        requirePost();
+        $body = requestBody();
+        $username = trim((string) ($body['username'] ?? ''));
+        $password = (string) ($body['password'] ?? '');
+        if (!validUserName($username)) {
+            fail(400, '用户名需 3~20 位字母、数字、下划线或短横线');
+        }
+        if (mb_strlen($password, 'UTF-8') < 6) {
+            fail(400, '密码至少 6 位');
+        }
+        $result = withLock(function () use ($username, $password) {
+            $data = readUsers();
+            foreach ($data['users'] as $u) {
+                if (is_array($u) && ($u['username'] ?? '') === $username) {
+                    fail(409, '用户名已存在');
+                }
+            }
+            $salt = base64_encode(random_bytes(16));
+            $record = [
+                'username' => $username,
+                'salt' => $salt,
+                'hash' => passwordHash($password, $salt),
+                'created' => time(),
+                'is_admin' => count($data['users']) === 0,
+            ];
+            $data['users'][] = $record;
+            $token = newSessionToken();
+            $data['sessions'][$token] = $username;
+            writeUsers($data);
+            return ['ok' => true, 'token' => $token, 'user' => publicUser($record)];
+        });
+        respond($result);
+
+    /* ---------- 登录（公开） ---------- */
+    case 'login':
+        requirePost();
+        $body = requestBody();
+        $username = trim((string) ($body['username'] ?? ''));
+        $password = (string) ($body['password'] ?? '');
+        $data = readUsers();
+        $record = null;
+        foreach ($data['users'] as $u) {
+            if (is_array($u) && ($u['username'] ?? '') === $username) {
+                $record = $u;
+                break;
+            }
+        }
+        if ($record === null || !hash_equals((string) ($record['hash'] ?? ''),
+                passwordHash($password, (string) ($record['salt'] ?? '')))) {
+            fail(401, '用户名或密码错误');
+        }
+        $token = newSessionToken();
+        withLock(function () use ($token, $username) {
+            $data = readUsers();
+            $data['sessions'][$token] = $username;
+            writeUsers($data);
+        });
+        respond(['ok' => true, 'token' => $token, 'user' => publicUser($record)]);
+
+    /* ---------- 登出（需会话） ---------- */
+    case 'logout':
+        requirePost();
+        $header = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
+        if (preg_match('/^Bearer\s+(sess-[A-Za-z0-9_-]+)$/i', trim($header), $m)) {
+            withLock(function () use ($m) {
+                $data = readUsers();
+                unset($data['sessions'][$m[1]]);
+                writeUsers($data);
+            });
+        }
+        respond(['ok' => true]);
 
     /* ---------- 文档列表（公开） ---------- */
     case 'list':
@@ -386,7 +548,7 @@ switch ($action) {
         }
         respond(['ok' => true, 'results' => $results]);
 
-    /* ---------- 保存 / 新增（管理员） ---------- */
+    /* ---------- 保存 / 新增（仅管理员） ---------- */
     case 'save':
         requirePost();
         $user = requireAdmin();
@@ -452,7 +614,7 @@ switch ($action) {
         });
         respond(['ok' => true, 'page' => $id, 'meta' => $meta]);
 
-    /* ---------- 删除（管理员） ---------- */
+    /* ---------- 删除（仅管理员） ---------- */
     case 'delete':
         requirePost();
         requireAdmin();

@@ -5,6 +5,7 @@
 ## Unreleased
 
 ### Added
+- 前后端分离部署支持：AI（Python）与 PHP 网页服务可部署在两台服务器。浏览器 HTTPS 访问 PHP 服务器、Nginx 反代 `/api/*` `/v1/*` 到 AI（服务器间 HTTP，含 SSE 关闭缓冲）；新增 `web/config.js`（`apiBase`/`docApi` 可配置）、`api_server.py` 的 `--users-file`/`--shared-users` 与逗号分隔多来源 CORS、`docs-php/api.php` 的 `SINAI_USERS_FILE`/`SINAI_CORS_ORIGINS` 环境变量。共享账号文件部署下，一端登录另一端即时可见（Python 侧检测文件变动自动重载）。完整指南与 Nginx 模板见 `deploy/`。
 - PHP 驱动后台文档系统：`docs-php/api.php`（纯 PHP 8.x，无框架）管理 22 篇 API 文档，存 `data/pages/*.md` + `index.json` + 历史版本（参考文件型 Wiki）；管理员可在控制台「接口文档」页在线新增/编辑/删除 Markdown 文档，改动即时生效。鉴权复用主服务 `data/api_users.json` 的会话 token 与管理员标记，无需二次登录；读公开、写仅管理员，CORS 只放行本机 8765/8001。`docs-php/seed.php` 首次导入种子（不覆盖在线修改）；`start_platform.bat` 一键起 API + 文档两个服务；`api_server.py` 新增同源 `/vendor/*.js` 白名单路由提供 marked/DOMPurify。
 - 开放平台账号系统：`sinai_nn/chat/users.py`，用户名 + 密码注册/登录（PBKDF2 加盐哈希，存 `data/api_users.json` gitignore），首个注册用户为管理员；会话 token 落盘免重复登录。新增 `POST /api/register|login|logout`、`GET /api/me`。管理端点（建/列/撤 Key、看用量）只认登录会话或主 token，纯 API Key 不可管理账号。
 - Token 用量统计：`sinai_nn/chat/usage.py` 真实记录每次问答的 prompt/completion token（按字符计）并按账号归属，落盘 `data/api_usage.json`（gitignore）；新增 `GET /api/usage`（今日/累计、按模型/按日、最近明细）。
