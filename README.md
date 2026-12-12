@@ -354,12 +354,6 @@ PHP 文档 API：
 
 > 前端文档站首页是 `docs-php/index.php`（分组导航、搜索、主题切换、管理员在线增删改历史），直接打开 `http://127.0.0.1:8001/` 即可。
 
-### 前后端分离部署（AI 与 PHP 分处两台服务器）
-
-把 Python AI 服务（如 `<AI服务器IP>`）与 PHP 网页服务分开部署时，采用「浏览器 HTTPS 访问 PHP 服务器 → Nginx 反代 AI（服务器间 HTTP）+ 共享账号文件」的架构。前端页面（`web/console.html`、`config.js`、`vendor/`）与 `docs-php/` 一起放到 PHP 服务器；通过 `web/config.js` 的 `apiBase`/`docApi` 或环境变量 `SINAI_USERS_FILE`、`SINAI_CORS_ORIGINS` 配置。AI 端启动加 `--shared-users --users-file 共享路径`，使一端登录另一端即时可见。
-
-完整拓扑、Nginx 模板（含 SSE 关闭缓冲）、NFS 共享账号文件步骤与排错见 **[deploy/README.md](deploy/README.md)**。
-
 ---
 
 ## 在 VS Code 里跑不起来？
@@ -420,10 +414,6 @@ SinAI/
 ├── CHANGELOG.md                 # 更新记录
 ├── start_chat.bat               # Windows 一键启动对话窗口
 ├── start_platform.bat           # Windows 一键启动开放平台（API 8765 + 文档 PHP 8001）
-├── deploy/                      # 前后端分离部署：Nginx 模板 + 共享账号文件 + 完整指南
-│   ├── README.md                # 分离部署步骤与排错
-│   ├── nginx-sinai.conf         # Nginx 反代模板（含 SSE 关闭缓冲）
-│   └── sync-users.sh            # 账号文件 rsync 同步脚本（NFS 不可用时的降级方案）
 ├── .github/workflows/
 │   ├── tests.yml                # 每次 push/PR 自动跑测试
 │   ├── train-manual.yml         # 手动触发：短时段训练并上传模型
@@ -464,7 +454,6 @@ SinAI/
 │       └── usage.py             # Token 用量：按账号记录 / 统计汇总 / 明细
 ├── web/
 │   ├── console.html             # 开放平台控制台（登录/用量/Key/计费/文档，/console 提供）
-│   ├── config.js                # 前端部署配置：apiBase（AI 地址）/ docApi（文档 API 地址）
 │   ├── newkey.php               # 单文件 PHP：表单自助创建 Key
 │   └── vendor/                  # marked + DOMPurify：文档 Markdown 渲染（同源 serve）
 ├── docs-php/                    # PHP 文档后台（参考文件型 Wiki，无框架）
