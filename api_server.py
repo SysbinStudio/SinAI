@@ -519,12 +519,14 @@ def make_handler(engine, token="", cors_origin="", key_store=None,
 
             if not self._authorized():
                 return self._error(401, "unauthorized", "缺少或错误的 API token")
-            allowed = ("/api/ask", "/api/reason", "/v1/chat/completions")
+            allowed = ("/api/ask", "/api/reason", "/v1/chat/completions", "/v1")
             if path not in allowed:
                 return self._error(404, "not_found", "未知路径")
             try:
                 data = self._read_json()
-                if path == "/v1/chat/completions":
+                if path in ("/v1/chat/completions", "/v1"):
+                    # /v1 作为 /v1/chat/completions 的别名：部分客户端把 base_url
+                    # 配成 .../v1 后直接 POST，不带 /chat/completions 后缀
                     question, instruction = _parse_messages(data)
                     model = data.get("model", "sinai-chat")
                     if not isinstance(model, str) or not model.strip():
