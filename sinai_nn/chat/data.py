@@ -399,12 +399,26 @@ _PROJECT_QUESTION_KEYS = (
 )
 
 
+# 英文高频身份问法：直接给中文答案，避免纯英文问题被 Web 检索捞出无关句子。
+_ENGLISH_IDENTITY = {
+    "whatsyourname": "我叫 SinAI，是一个共享主干的多任务神经网络加字符级对话模型。",
+    "whatisyourname": "我叫 SinAI，是一个共享主干的多任务神经网络加字符级对话模型。",
+    "whoareyou": "我是 SinAI，一个从零手写的神经网络项目，只用 NumPy，不用任何深度学习框架。",
+}
+
+
 def common_sense_answer(query):
     """查询内置常识与项目介绍；返回 None 表示没有收录。"""
     key = "".join(ch for ch in (query or "").strip().lower()
-                  if not ch.isspace() and ch not in "?？!！.。,，、~～")
+                  if not ch.isspace() and ch not in "?？!！.。,，、~～'’´`")
     if key in _PROJECT_QUESTION_KEYS:
         return _PROJECT_INTRO
+    if key in _ENGLISH_IDENTITY:
+        return _ENGLISH_IDENTITY[key]
+    # 去掉寒暄前缀（hi/hello/hey）再试，如 "hi, what's your name"
+    for prefix in ("hi", "hello", "hey"):
+        if key.startswith(prefix) and key[len(prefix):] in _ENGLISH_IDENTITY:
+            return _ENGLISH_IDENTITY[key[len(prefix):]]
     return COMMON_SENSE.get(key)
 
 

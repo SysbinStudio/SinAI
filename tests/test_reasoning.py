@@ -144,6 +144,30 @@ class TestChitChatGuard(unittest.TestCase):
         self.assertTrue(any("闲聊" in detail for _, detail in trace))
         self.assertFalse(any(step == "检索" for step, _ in trace))
 
+    def test_reason_english_greeting(self):
+        def forbidden(*args, **kwargs):
+            self.fail("英文寒暄不应触发检索")
+
+        answer, trace = reason("hello!", web_searcher=forbidden)
+        self.assertEqual(answer, "你好呀有什么可以帮你的吗")
+        self.assertFalse(any(step == "检索" for step, _ in trace))
+
+    def test_reason_english_identity(self):
+        def forbidden(*args, **kwargs):
+            self.fail("英文身份问法不应触发检索")
+
+        answer, trace = reason("hi, what's your name", web_searcher=forbidden)
+        self.assertIn("SinAI", answer)
+        self.assertFalse(any("Web 命中" in detail for _, detail in trace))
+
+    def test_reason_latin_question_no_web(self):
+        def forbidden(*args, **kwargs):
+            self.fail("纯英文问题不应触发检索")
+
+        answer, trace = reason("what is Python", web_searcher=forbidden)
+        self.assertIn("中文", answer)
+        self.assertFalse(any(step == "检索" for step, _ in trace))
+
     def test_reason_rejects_same_title_echo(self):
         hits = [{
             "title": "星际穿越_百度百科",
