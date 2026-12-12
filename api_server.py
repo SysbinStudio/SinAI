@@ -359,10 +359,25 @@ def make_handler(engine, token="", cors_origin="", key_store=None,
             self.end_headers()
             self.wfile.write(body)
 
+        def _send_vendor(self, name):
+            """Serve 白名单内的前端静态库（marked / DOMPurify），供文档页渲染 md。"""
+            content = _load_vendor(name)
+            if content is None:
+                return self._error(404, "not_found", "静态资源不存在")
+            body = content.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/javascript; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "public, max-age=86400")
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_GET(self):
             path = self.path.split("?", 1)[0].rstrip("/") or "/"
             if path in ("/console", "/console/"):
                 return self._send_html(_load_console_page())
+            if path in ("/vendor/marked.min.js", "/vendor/purify.min.js"):
+                return self._send_vendor(path.rsplit("/", 1)[-1])
             if not self._authorized():
                 return self._error(401, "unauthorized", "缺少或错误的 API token")
             if path == "/health":
@@ -583,6 +598,20 @@ def _load_console_page():
     except OSError:
         return ("<!doctype html><meta charset='utf-8'><title>SinAI</title>"
                 "<h2>控制台页面缺失</h2><p>请确认 web/console.html 存在。</p>")
+
+
+_VENDOR_ALLOW = {"marked.min.js", "purify.min.js"}
+
+
+def _load_vendor(name):
+    """只允许读取 web/vendor 下的白名单静态库，防路径穿越。"""
+    if name not in _VENDOR_ALLOW:
+        return None
+    try:
+        with open(project_path("web", "vendor", name), "r", encoding="utf-8") as handle:
+            return handle.read()
+    except OSError:
+        return None
 
 
 def _require_question(data):
