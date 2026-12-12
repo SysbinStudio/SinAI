@@ -5,8 +5,11 @@
 ## Unreleased
 
 ### Added
-- API Key 自助创建：`POST /api/newkey` 无需鉴权即可领 Key（名称校验、每 IP 限流、总量上限），用户 Key 可调用问答端点，主 token 独占列表/撤销管理；Key 只存 SHA-256 哈希于 `data/api_keys.json`（gitignore），明文仅创建时返回一次。
-- DeepSeek 风格控制台网页 `web/console.html`（服务 `GET /console` 提供）与单文件 `web/newkey.php`，用户可自助创建、复制、查看脱敏列表、撤销 Key。
+- 开放平台账号系统：`sinai_nn/chat/users.py`，用户名 + 密码注册/登录（PBKDF2 加盐哈希，存 `data/api_users.json` gitignore），首个注册用户为管理员；会话 token 落盘免重复登录。新增 `POST /api/register|login|logout`、`GET /api/me`。管理端点（建/列/撤 Key、看用量）只认登录会话或主 token，纯 API Key 不可管理账号。
+- Token 用量统计：`sinai_nn/chat/usage.py` 真实记录每次问答的 prompt/completion token（按字符计）并按账号归属，落盘 `data/api_usage.json`（gitignore）；新增 `GET /api/usage`（今日/累计、按模型/按日、最近明细）。
+- DeepSeek 风格控制台重构为多页单应用：登录/注册 → 用量信息（真实图表与明细）、API keys、充值（静态演示）、账单（静态演示）、接口文档六视图，侧栏与深色配色对齐 platform.deepseek.com；Key 归属登录账号，管理员看全部。
+- API Key 自助创建与管理：用户 Key 可调用问答端点，登录会话/主 token 独占建/列/撤；Key 只存 SHA-256 哈希于 `data/api_keys.json`（gitignore），明文仅创建时返回一次。
+- 单文件 `web/newkey.php`（服务端 curl 转发 `/api/newkey`）。
 - 自言自语式思考链：推理轨迹渲染成第一人称内心独白（默认），窗口 `/cot on|off` 切换；CLI `chat.py reason --monologue`；API `think_aloud` 或 `sinai-reason` 走 OpenAI 风格的 `message.reasoning_content`。
 - 思考链蒸馏 `distill_cot.py`：用 DeepSeek thinking 模式产出「问题 → reasoning_content → 答案」样本库 `data/distilled_cot.json`（gitignore）；相似问题借一段 DS 思路做风格示范，`sinai_nn/chat/cot.py` 负责匹配与渲染，不拿蒸馏答案冒充检索结果。
 - 提示词注入：OpenAI 端点的 `system` 消息、自定义端点的 `instruction` 字段现在真正生效——实质背景作为高权重证据参与作答，角色套话只当角色；「一步一步思考」「简洁」「详细」等行为开关自动切换推理与生成长度。

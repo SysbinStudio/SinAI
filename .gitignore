@@ -17,8 +17,10 @@ data/*.log
 data/chat_history.json
 data/chat_settings.json
 data/training_curves.html
-# API Key 仓库（只存哈希，仍属本地凭证数据，不入库）
+# 开放平台本地数据（账号哈希、会话、API Key 哈希、用量记录，不入库）
 data/api_keys.json
+data/api_users.json
+data/api_usage.json
 # DeepSeek 蒸馏生成的问答对（本地数据，确认后再合并进知识库）
 data/distilled_knowledge.json
 # DeepSeek 思考链蒸馏样本库（本地数据，体积大、含思考 token）

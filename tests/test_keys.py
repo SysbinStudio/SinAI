@@ -112,8 +112,9 @@ class TestKeyEndpoints(unittest.TestCase):
 
     def test_newkey_then_use_key_to_ask(self):
         self.start(token="admin-secret")
-        # 创建无需鉴权
-        status, body = self.request("/api/newkey", {"name": "脚本"})
+        admin = {"Authorization": "Bearer admin-secret", "Content-Type": "application/json"}
+        # 创建需主 token（注册制后管理端点不再开放）
+        status, body = self.request("/api/newkey", {"name": "脚本"}, admin)
         self.assertEqual(status, 200)
         key = body["key"]
         self.assertTrue(key.startswith(KEY_PREFIX))
@@ -124,9 +125,7 @@ class TestKeyEndpoints(unittest.TestCase):
                                  {"Authorization": "Bearer " + key,
                                   "Content-Type": "application/json"})
         self.assertEqual(status, 200)
-        status, _ = self.request("/api/ask", {"question": "你好"},
-                                 {"Authorization": "Bearer admin-secret",
-                                  "Content-Type": "application/json"})
+        status, _ = self.request("/api/ask", {"question": "你好"}, admin)
         self.assertEqual(status, 200)
         # 无凭证被拒
         status, body = self.request("/api/ask", {"question": "你好"},
@@ -135,11 +134,12 @@ class TestKeyEndpoints(unittest.TestCase):
 
     def test_admin_endpoints_require_master_token(self):
         self.start(token="admin-secret")
-        status, _ = self.request("/api/newkey", {"name": "客户端"})
+        admin = {"Authorization": "Bearer admin-secret", "Content-Type": "application/json"}
+        status, _ = self.request("/api/newkey", {"name": "客户端"}, admin)
         self.assertEqual(status, 200)
-        # 用户 Key 不能列、不能删
-        _, created = self.request("/api/newkey", {"name": "另一个"})
+        _, created = self.request("/api/newkey", {"name": "另一个"}, admin)
         user_key = created["key"]
+        # 纯 API Key 不能列、不能删
         status, body = self.request("/api/keys", headers={"Authorization": "Bearer " + user_key})
         self.assertEqual(status, 403)
         status, body = self.request("/api/revoke", {"name": "客户端"},
@@ -147,13 +147,10 @@ class TestKeyEndpoints(unittest.TestCase):
                                      "Content-Type": "application/json"})
         self.assertEqual(status, 403)
         # 主 token 可以
-        status, body = self.request("/api/keys",
-                                    headers={"Authorization": "Bearer admin-secret"})
+        status, body = self.request("/api/keys", headers=admin)
         self.assertEqual(status, 200)
         self.assertEqual(body["count"], 2)
-        status, body = self.request("/api/revoke", {"name": "客户端"},
-                                    {"Authorization": "Bearer admin-secret",
-                                     "Content-Type": "application/json"})
+        status, body = self.request("/api/revoke", {"name": "客户端"}, admin)
         self.assertEqual(status, 200)
         self.assertTrue(body["revoked"])
 
