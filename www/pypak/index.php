@@ -79,7 +79,7 @@ $uploadEnabled = $PYPAK_TOKEN !== '';
           <div class="code-wrap">
             <span class="code-lang">bash</span>
             <button class="copy-btn" data-copy="<?= htmlspecialchars($cmd, ENT_QUOTES) ?>">复制</button>
-            <pre class="md-code"><code><?= htmlspecialchars($cmd, ENT_QUOTES) ?></code></pre>
+            <pre class="md-code"><code><?= pypak_highlight_bash($cmd) ?></code></pre>
           </div>
         <?php endforeach; ?>
         <p>升级任意包：<code>pip install --upgrade -i <?= htmlspecialchars($indexUrl, ENT_QUOTES) ?> &lt;包名&gt;</code></p>

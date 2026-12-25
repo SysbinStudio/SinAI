@@ -95,3 +95,36 @@ function pypak_human_size(int $bytes): string
     }
     return round($bytes / (1024 * 1024), 2) . ' MB';
 }
+
+/** 给 bash 命令加语法高亮（与 WebWiki 同款 token 配色），仅用于展示，复制仍取原文。 */
+function pypak_highlight_bash(string $cmd): string
+{
+    $tokens = preg_split('/(\s+)/', $cmd, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [];
+    $out = '';
+    $first = true;
+    $subcmds = ['install', 'upgrade', 'uninstall', 'list', 'show', 'search', 'download', 'wheel'];
+    foreach ($tokens as $tok) {
+        if (trim($tok) === '') {
+            $out .= $tok;
+            continue;
+        }
+        $esc = htmlspecialchars($tok, ENT_QUOTES, 'UTF-8');
+        if ($first) {
+            $cls = 'tk-fn';
+            $first = false;
+        } elseif (preg_match('/^--?[A-Za-z0-9_-]+$/', $tok)) {
+            $cls = 'tk-bi';
+        } elseif (preg_match('#^https?://#', $tok)) {
+            $cls = 'tk-str';
+        } elseif (in_array($tok, $subcmds, true)) {
+            $cls = 'tk-kw';
+        } elseif (preg_match('/^[A-Za-z0-9_.-]+$/', $tok)) {
+            $cls = 'tk-num';
+        } else {
+            $out .= $esc;
+            continue;
+        }
+        $out .= '<span class="' . $cls . '">' . $esc . '</span>';
+    }
+    return $out;
+}
