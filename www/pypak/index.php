@@ -9,7 +9,6 @@ $packages = pypak_packages();
 $wheels = pypak_wheels();
 $installCmd = 'pip install -i ' . $indexUrl . ' sinai';
 $upgradeCmd = 'pip install --upgrade -i ' . $indexUrl . ' sinai';
-$configCmd = 'pip config set global.index-url ' . $indexUrl;
 $uploadEnabled = $PYPAK_TOKEN !== '';
 ?>
 <!doctype html>
@@ -56,7 +55,6 @@ $uploadEnabled = $PYPAK_TOKEN !== '';
   <h2>安装与升级</h2>
   <div class="cmd"><code><?= htmlspecialchars($installCmd, ENT_QUOTES) ?></code><button data-copy="<?= htmlspecialchars($installCmd, ENT_QUOTES) ?>">复制</button></div>
   <div class="cmd"><code><?= htmlspecialchars($upgradeCmd, ENT_QUOTES) ?></code><button data-copy="<?= htmlspecialchars($upgradeCmd, ENT_QUOTES) ?>">复制</button></div>
-  <div class="cmd"><code><?= htmlspecialchars($configCmd, ENT_QUOTES) ?></code><button data-copy="<?= htmlspecialchars($configCmd, ENT_QUOTES) ?>">复制</button></div>
 
   <h2>包列表</h2>
   <table>
@@ -79,7 +77,7 @@ $uploadEnabled = $PYPAK_TOKEN !== '';
     <a href="simple/sinai/">sinai 包索引</a>
     <a href="upload.php">上传 wheel <?= $uploadEnabled ? '' : '（未启用）' ?></a>
   </div>
-  <div class="foot">把新的 <code>.whl</code> 放进 <code>packages/</code> 目录即可自动出现在索引中；链接自带 #sha256，pip 会校验完整性。</div>
+  <div class="foot">只对 sinai 单次指定 <code>-i</code>，不要设置全局 <code>index-url</code>（会让所有 pip 安装都指向本站）。把新的 <code>.whl</code> 放进 <code>packages/</code> 目录即可自动出现在索引中；链接自带 #sha256，pip 会校验完整性。</div>
 </div>
 <script>
 document.querySelectorAll('button[data-copy]').forEach(btn => {
