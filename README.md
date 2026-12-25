@@ -67,7 +67,10 @@ python chat_window.py --temperature 0.6 --context-turns 20
 | tiny（旧词表 235） | 103,019 | float64 | < 0.01 GB | 预设口径 |
 | **当前 CrossWOZ 模型**（词表 2462） | **390,302** | float64 | ~0.01 GB | ✅ 实际在跑 |
 | small | 6.9M | float32 | 0.10 GB | ✅ |
+| balanced | 27.8M | float32 | 0.41 GB | ✅ 当前模型口径 |
 | medium | 110.6M | float32 | 1.65 GB | ⚠️ 勉强 |
+| **big** | **562.6M** | float32 | **8.38 GB** | 12G 显存卡甜点档 |
+| **plus** | **929.4M** | float32 | **13.85 GB** | 24G 显存卡甜点档 |
 | large | 5.30B | float32 | 79 GB | ❌ |
 | 70b | 59.62B | float32 | 888 GB | ❌ |
 | **72b** | **72.17B** | float32 | **1075 GB** | ❌ |
@@ -362,7 +365,7 @@ curl -s http://127.0.0.1:8000/v1/chat/completions \
 ```
 
 协议细节：
-- `model` 支持 `sinai-chat`（混合应答）和 `sinai-reason`（思维链推理，可带 `use_web` 字段）；名字里含 `reason` 就走推理。
+- `model` 支持 `sinai-chat`（推理链）和 `sinai-reason`（深度引擎，可带 `use_web` 字段）；`sinai-chat` 走推理链，`sinai-reason` 走深度引擎并在 `reasoning_content` 返回思考链。
 - `messages` 取**最后一条 user 内容**当问题；assistant 历史不参与（模型没有多轮状态）。**system 内容现在会作为提示词注入**（见下）。
 - 支持 `temperature`、`max_tokens`（超过 200 自动收敛到 200）、`seed`、`stream`（SSE，帧格式 `chat.completion.chunk`，末尾 `data: [DONE]`）、`think_aloud`（布尔）。
 - `usage` 的 token 数按**字符数**计——本项目是字符级模型，token 就是单个字符，与 OpenAI 的 BPE token 不是一回事，别拿它对账计费。
@@ -675,3 +678,8 @@ optimizer.step()                        # 三个任务只更新一次参数
 - **想让某个任务更重要**：`--weights 2 1 1` 调大它的损失权重，梯度按比例累加。
 - **对话为什么有时只回几个字**：字符级小模型加任务型语料，生成仍然脆弱；已加检索兜底。继续加真实聊天语料、加大模型才是靠谱解法。
 - **怎么确认反向传播没写错**：`python -m unittest discover -s tests -v`，里面用有限差分逐个校验了 Linear、注意力、LayerNorm、TransformerBlock 的解析梯度。
+
+
+# 鸣谢
+
+[DeepSeek-ai](https://github.com/deepseek-ai)提供API服务、部分代码参考自[DeepInfer](https://github.com/deepseek-ai/deepinfer)

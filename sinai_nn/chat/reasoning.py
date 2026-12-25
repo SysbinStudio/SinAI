@@ -19,8 +19,8 @@ import unicodedata
 import urllib.parse
 
 from .data import (
-    KnowledgeRetriever, _bigrams, common_sense_answer, greeting_reply,
-    is_chitchat, is_latin_heavy,
+    KnowledgeRetriever, _bigrams, chitchat_reply, common_sense_answer,
+    greeting_reply, is_chitchat, is_latin_heavy,
 )
 from .web import fetch_url, web_search
 
@@ -441,8 +441,12 @@ def reason(query, web_searcher=web_search, max_evidence=5, use_web=True,
         return result, trace
 
     if is_chitchat(query):
+        # 闲聊不该走事实检索，但必须给出得体回复；旧实现返回空串，
+        # 被 API 层替换成「没有找到可靠证据」，导致「你好」直接翻车。
+        reply = chitchat_reply(query) or "你好呀有什么可以帮你的吗"
         trace.append(("理解", "识别为闲聊/情感句，不做检索"))
-        return "", trace
+        trace.append(("综合", reply))
+        return reply, trace
 
     # 1. 理解问题
     question_type = classify_question(query)

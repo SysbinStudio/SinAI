@@ -113,6 +113,14 @@ PRESETS = {
                            ff_hidden=2048, max_seq=96, dtype="float32"),
     "medium": ChatConfig(vocab_size=16384, dim=768, n_heads=12, n_layers=12,
                          ff_hidden=3072, max_seq=512, dtype="float32"),
+    # 12GB 显存卡的甜点档：约 5.6 亿参数，训练权重+梯度+Adam 约 8.4 GB，
+    # 给激活值和 CUDA 上下文留出约 3 GB 余量；seq_len 默认 48，激活值很小。
+    "big": ChatConfig(vocab_size=32000, dim=1536, n_heads=12, n_layers=21,
+                      ff_hidden=4096, max_seq=1024, dtype="float32"),
+    # 24GB 显存卡的甜点档：约 9.3 亿参数，训练权重+梯度+Adam 约 13.9 GB，
+    # 给激活值和 CUDA 上下文留出约 10 GB 余量；比 big 大一档、明显快于 large。
+    "plus": ChatConfig(vocab_size=32000, dim=2048, n_heads=16, n_layers=20,
+                       ff_hidden=5632, max_seq=512, dtype="float32"),
     "large": ChatConfig(vocab_size=32000, dim=4096, n_heads=32, n_layers=32,
                         ff_hidden=11008, max_seq=2048, dtype="float32"),
     "70b": ChatConfig(vocab_size=32000, dim=8192, n_heads=64, n_layers=80,

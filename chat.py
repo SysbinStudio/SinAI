@@ -123,19 +123,38 @@ def build_answer(query, model, tokenizer, retriever, temperature=0.8, seed=None,
 
 
 def command_reason(args):
-    """思维链推理：拆解问题 → 检索网页 → 综合作答。"""
+    """思维链推理：拆解问题 → 检索网页 → 综合作答。
+
+    默认走 mini 推理引擎（思考预算/多假设/验证/回溯/自适应推导），
+    ``--engine classic`` 可切回旧版线性链。
+    """
     set_seed(args.seed)
-    answer, trace = reason(args.question, use_web=not args.no_web)
-    if getattr(args, "monologue", False):
-        # DS 式自言自语：把真实轨迹渲染成第一人称思考，借蒸馏样本做风格示范
-        from sinai_nn.chat.cot import build_monologue
-        print("思考过程：")
-        print(build_monologue(args.question, trace))
-        print()
-    elif args.show_trace:
-        print("推理轨迹：")
-        print(format_trace(trace))
-        print()
+    engine = getattr(args, "engine", "deep")
+    if engine == "deep":
+        from sinai_nn.chat.engine import ThinkBudget, render as render_thought, think
+        budget = ThinkBudget(max_hypotheses=args.max_hypotheses,
+                             max_backtracks=args.max_backtracks,
+                             use_web=not args.no_web)
+        answer, nodes = think(args.question, budget=budget, use_web=not args.no_web)
+        trace = [(node.stage, node.detail) for node in nodes]
+        if getattr(args, "monologue", False) or args.show_trace:
+            print("思考过程：")
+            print(render_thought(nodes, "monologue"))
+            print()
+            print(f"思考预算：假设 {args.max_hypotheses} 条 / 回溯 {args.max_backtracks} 次")
+            print()
+    else:
+        answer, trace = reason(args.question, use_web=not args.no_web)
+        if getattr(args, "monologue", False):
+            # DS 式自言自语：把真实轨迹渲染成第一人称思考，借蒸馏样本做风格示范
+            from sinai_nn.chat.cot import build_monologue
+            print("思考过程：")
+            print(build_monologue(args.question, trace))
+            print()
+        elif args.show_trace:
+            print("推理轨迹：")
+            print(format_trace(trace))
+            print()
     print(f"问: {args.question}")
     print(f"答: {answer or '（没有找到可靠证据，试试换个问法）'}")
 
@@ -215,7 +234,7 @@ def main():
     p_train.add_argument("--log-every", type=int, default=50)
     p_train.add_argument("--seed", type=int, default=42)
     p_train.add_argument("--no-lr-decay", action="store_true", help="关闭余弦学习率衰减")
-    p_train.add_argument("--preset", choices=["tiny", "small", "balanced", "medium", "large", "70b", "72b"],
+    p_train.add_argument("--preset", choices=["tiny", "small", "balanced", "medium", "big", "plus", "large", "70b", "72b"],
                          default=None, help="规模预设；指定后覆盖 dim/heads/layers 等默认值")
     p_train.add_argument("--dim", type=int, default=64)
     p_train.add_argument("--heads", type=int, default=4)
@@ -250,14 +269,26 @@ def main():
     p_window.add_argument("--no-context", action="store_true")
     p_window.add_argument("--no-history", action="store_true",
                           help="不读写 data/chat_history.json")
+    p_window.add_argument("--engine", choices=["classic", "deep"], default="deep",
+                          help="推理引擎：deep 自适应慢思考（默认），classic 旧线性链（窗口内 /engine 可切）")
+    p_window.add_argument("--max-hypotheses", type=int, default=3,
+                          help="deep 引擎最多尝试几条假设（默认 3）")
+    p_window.add_argument("--max-backtracks", type=int, default=2,
+                          help="deep 引擎最多回溯几次（默认 2）")
     p_window.set_defaults(func=lambda a: _launch_window(a))
 
     p_reason = sub.add_parser("reason", help="思维链 + Web 检索推理")
     p_reason.add_argument("question", help="要推理的问题")
     p_reason.add_argument("--show-trace", action="store_true", help="显示推理轨迹")
     p_reason.add_argument("--monologue", action="store_true",
-                          help="用自言自语式思考链展示（借蒸馏的 DeepSeek 思路做示范）")
+                          help="用中文自言自语式思考链展示（只含本次真实推理轨迹）")
     p_reason.add_argument("--no-web", action="store_true", help="只用离线知识库")
+    p_reason.add_argument("--engine", choices=["classic", "deep"], default="deep",
+                          help="推理引擎：deep 自适应慢思考（默认），classic 旧版线性链")
+    p_reason.add_argument("--max-hypotheses", type=int, default=3,
+                          help="deep 引擎最多尝试几条假设（默认 3）")
+    p_reason.add_argument("--max-backtracks", type=int, default=2,
+                          help="deep 引擎最多回溯几次（默认 2）")
     p_reason.add_argument("--seed", type=int, default=42)
     p_reason.set_defaults(func=command_reason)
 

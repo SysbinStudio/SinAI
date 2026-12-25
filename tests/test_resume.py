@@ -71,6 +71,51 @@ class TestCheckpointRoundtrip(unittest.TestCase):
             if os.path.exists(path):
                 os.remove(path)
 
+    def test_sigint_without_resume_saves_real_step_not_fake_completion(self):
+        """无 --resume 时 Ctrl+C 也必须存真实断点，且不能写假完成断点。
+
+        对应线上事故：启动未传 --resume，看门狗发 SIGINT 后安全停止分支
+        因 ``resume_from=None`` 什么都没写，段末又写了一份 step=1000 的
+        假完成断点，导致续训误判为已跑完。
+        """
+        from unittest import mock
+        import sinai_nn.chat.train as train_mod
+
+        path = os.path.join(tempfile.gettempdir(), "sinai_sigint_ckpt_test.npz")
+        final = os.path.join(tempfile.gettempdir(), "sinai_sigint_final_test.npz")
+        real_sample = train_mod.sample_batch
+        calls = {"n": 0}
+
+        def sample_then_stop(*args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 3:  # 第 3 步采样时触发停止 → 当前步跑完后退出
+                _STOP_EVENT.set()
+            return real_sample(*args, **kwargs)
+
+        try:
+            model = CharTransformer(self.tokenizer.vocab_size, dim=8, n_heads=2,
+                                     n_layers=1, ff_hidden=16, max_seq=16)
+            with mock.patch.object(train_mod, "sample_batch", side_effect=sample_then_stop):
+                train_chat_model(model, self.tokenizer, steps=10, batch_size=2,
+                                 seq_len=8, verbose=False, save_every=0,
+                                 final_checkpoint=final)
+            # 中断断点写到了 final_checkpoint（无 resume 时的回退目标）
+            self.assertTrue(os.path.exists(path) or os.path.exists(final))
+            target = path if os.path.exists(path) else final
+            with np.load(target, allow_pickle=False) as data:
+                saved_step = int(data["step"])
+                self.assertGreaterEqual(saved_step, 2)  # 确实跑了并中途停止
+                self.assertLess(saved_step, 10)          # 真实步数，不是假完成 10
+            # 绝不能留下标记为跑满 10 步的假完成断点
+            if os.path.exists(final):
+                with np.load(final, allow_pickle=False) as data:
+                    self.assertLess(int(data["step"]), 10)
+        finally:
+            _STOP_EVENT.clear()
+            for p in (path, final):
+                if os.path.exists(p):
+                    os.remove(p)
+
     def test_resume_continues_from_saved_step(self):
         path = os.path.join(tempfile.gettempdir(), "sinai_resume_unit.npz")
         try:

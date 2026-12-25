@@ -51,7 +51,7 @@ MD
 | --- | --- |
 | base_url | `http://127.0.0.1:8765/v1`（按你的部署地址替换） |
 | api_key | 在「API keys」页创建的 `sk-sinai-...` |
-| model | `sinai-chat`（普通）/ `sinai-reason`（深度思考） |
+| model | `sinai-chat`（推理链）/ `sinai-reason`（深度引擎） |
 
 **1.** 创建 API Key（见「API keys」页），完整 Key 只显示一次，请立即保存。
 
@@ -252,8 +252,8 @@ MD
 
 | 模型 | 用途 | 特点 |
 | --- | --- | --- |
-| sinai-chat | 普通问答 | 走混合应答路由，快速直接 |
-| sinai-reason | 深度思考 | 额外走推理链路并在 reasoning_content 返回思考链 |
+| sinai-chat | 推理问答 | 走推理链（思考预算→验证→综合） |
+| sinai-reason | 深度思考 | 走深度引擎，思考链在 reasoning_content 返回 |
 
 两者底层是同一套权重（`chat_balanced.npz`），区别只在调用链，不是两份模型。模型名大小写敏感，写错会按默认模型处理。
 MD

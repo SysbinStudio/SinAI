@@ -92,16 +92,40 @@ class TestCotSamples(unittest.TestCase):
                 handle.write("{bad json")
             self.assertEqual(cot.load_cot_samples(path), [])
 
-    def test_monologue_uses_samples(self):
-        samples = [{"q": "素数是什么？", "reasoning": "嗯，先想定义……再举例。"}]
+    def test_monologue_never_leaks_sample_reasoning(self):
+        # 蒸馏样本即使传进来也绝不外挂到中文思考链（英文泄漏曾造成事故）
+        samples = [{"q": "素数是什么？",
+                    "reasoning": "We need answer Chinese, concise <=120 chars, "
+                                 "no markdown headings/lists."}]
         trace = [("理解", "问题类型：定义（内置常识命中）"),
                  ("检索", "内置常识命中，跳过 Web"),
                  ("综合", "引用 内置常识")]
         text = cot.build_monologue("素数是什么？", trace, samples=samples)
         self.assertIn("问题", text)  # 开头独白
-        self.assertIn("参考一下类似的思路", text)  # 蒸馏样本段落
-        self.assertIn("嗯，先想定义", text)
         self.assertIn("我去查了查", text)  # 真实 trace 被渲染成第一人称
+        self.assertNotIn("参考一下类似的思路", text)
+        self.assertNotIn("We need answer", text)
+        self.assertNotIn("concise", text)
+
+    def test_english_and_meta_samples_are_filtered(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "cot.json")
+            data = [
+                {"q": "素数是什么？", "reasoning": "We need answer in Chinese, concise <=120 chars."},
+                {"q": "递归为什么会栈溢出？", "reasoning": "我们需要回答用户问题，要求最终答案不超过120字。"},
+                {"q": "闭包是什么？", "reasoning": "先想想函数和它记住的环境，再举个例子说明。"},
+            ]
+            import json
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(data, handle, ensure_ascii=False)
+            samples = cot.load_cot_samples(path)
+            self.assertEqual(len(samples), 1)
+            self.assertEqual(samples[0]["q"], "闭包是什么？")
+
+    def test_unrelated_question_does_not_match_sample(self):
+        samples = [{"q": "为什么列表推导式比循环慢？", "reasoning": "列表推导式会一次性建列表。"}]
+        hits = cot.find_similar_cot("为什么1+1=2?", samples=samples)
+        self.assertEqual(hits, [])
 
     def test_monologue_without_samples_still_works(self):
         trace = [("理解", "问题类型：事实"),

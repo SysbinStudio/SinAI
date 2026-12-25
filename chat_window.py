@@ -26,6 +26,9 @@ from sinai_nn.chat.data import (
 from sinai_nn.chat.reasoning import (
     classify_question, format_trace, is_reliable_hit, reason, try_calculate,
 )
+from sinai_nn.chat.engine import (
+    ThinkBudget, nodes_to_trace, render as render_thought, think as engine_think,
+)
 from sinai_nn.chat.cot import build_monologue
 from sinai_nn.chat.web import fetch_url
 from sinai_nn.chat.train import generate
@@ -97,11 +100,12 @@ def print_help():
         ("/save",     "把对话历史写到磁盘"),
         ("/load",     "从磁盘恢复对话历史"),
         ("/clear",    "清空对话历史"),
-        ("/config",   "显示当前模型配置"),
+        ("/config",   "显示当前模型配置（含推理引擎）"),
         ("/reason 问题", "思维链 + Web 检索推理（自言自语式思考）"),
         ("/url 链接",   "读取用户给的公开网页（拒绝内网地址）"),
         ("/web on|off", "切换自动推理（设置持久保存）"),
         ("/cot on|off", "切换自言自语/步骤式思考链"),
+        ("/engine classic|deep", "切换推理引擎：deep=自适应慢思考（默认），classic=旧线性链"),
         ("/trace",    "查看上一轮推理的思考过程"),
         ("/presets",  "列出所有规模预设（含 72B）"),
         ("/reset",    "重新加载模型"),
@@ -213,6 +217,12 @@ class ChatWindow:
                             else saved["auto_reason"])
         # 思考链默认用自言自语式（DS 风格），/cot off 可切回步骤式
         self.monologue = not getattr(args, "no_monologue", False)
+        # 推理引擎：classic 旧版线性链，deep 思考预算引擎（/engine 可切）
+        self.engine = str(getattr(args, "engine", "classic")).strip().lower()
+        if self.engine not in ("classic", "deep"):
+            self.engine = "classic"
+        self.max_hypotheses = int(getattr(args, "max_hypotheses", 3))
+        self.max_backtracks = int(getattr(args, "max_backtracks", 2))
         self.last_trace = None
         self.last_trace_question = ""
         self.history_path = project_path("data", "chat_history.json")
@@ -247,11 +257,34 @@ class ChatWindow:
     def show_trace(self, question, trace, title="思考过程："):
         """按当前模式展示推理轨迹：自言自语（默认）或步骤式。"""
         print(color(title, "bold"))
-        if self.monologue:
+        if getattr(self, "engine", "classic") == "deep" and getattr(self, "deep_nodes", None):
+            # deep 引擎自己的结构化节点渲染，比旧链的第一人称模板更贴合
+            print(render_thought(self.deep_nodes, "monologue" if self.monologue else "trace"))
+        elif self.monologue:
             print(build_monologue(question, trace))
         else:
             print(format_trace(trace))
         print()
+
+    def do_reason(self, question):
+        """按当前引擎推理，统一返回 (answer, [(step, detail), ...])。
+
+        deep 引擎的结构化节点另存到 self.deep_nodes，供 show_trace 渲染；
+        classic 保持旧链不变。两条路径都设置 last_trace，/trace 可回放。
+        """
+        ctx = self.conversation.context()
+        self.deep_nodes = None
+        if self.engine == "deep":
+            budget = ThinkBudget(max_hypotheses=self.max_hypotheses,
+                                 max_backtracks=self.max_backtracks)
+            answer, nodes = engine_think(question, budget=budget, context=ctx)
+            self.deep_nodes = nodes
+            trace = nodes_to_trace(nodes)
+        else:
+            answer, trace = reason(question, context=ctx)
+        self.last_trace = trace
+        self.last_trace_question = question
+        return answer, trace
 
     def reply(self, query):
         """混合应答：算式 → 知识库 → 生成 → 语料兜底。"""
@@ -281,7 +314,7 @@ class ChatWindow:
         # 小模型常给出「类型的，推荐给我吗？」这类通顺但无意义的接话，
         # 比联网证据更不可信。
         if self.auto_reason and classify_question(query) in ("定义", "事实", "原因", "比较"):
-            answer, trace = reason(query, context=self.conversation.context())
+            answer, trace = self.do_reason(query)
             if answer:
                 self.last_trace = trace
                 self.last_trace_question = query
@@ -312,7 +345,7 @@ class ChatWindow:
                 parts.append(("语料", fallback))
             elif self.auto_reason:
                 # 生成和语料都没接住时，交给思维链 + Web 检索兜底
-                answer, trace = reason(query, context=self.conversation.context())
+                answer, trace = self.do_reason(query)
                 if answer:
                     parts.append(("推理", answer))
                     self.last_trace = trace
@@ -398,6 +431,10 @@ class ChatWindow:
                   f"种子: {self.seed}  上下文轮数: {self.args.context_turns}")
             print(f"自动推理: {'开启' if self.auto_reason else '关闭'}（/web on|off 可改，持久保存）")
             print(f"思考链样式: {'自言自语' if self.monologue else '步骤式'}（/cot on|off 可改）")
+            engine = getattr(self, "engine", "classic")
+            print(f"推理引擎: {engine}（/engine classic|deep 可改）"
+                  + (f"，假设 {self.max_hypotheses} / 回溯 {self.max_backtracks}"
+                     if engine == "deep" else ""))
             print(rule())
         elif cmd == "/reason":
             question = arg.strip()
@@ -418,9 +455,7 @@ class ChatWindow:
                     self.conversation.add("assistant", text)
                 print()
                 return
-            answer, trace = reason(question, context=self.conversation.context())
-            self.last_trace = trace
-            self.last_trace_question = question
+            answer, trace = self.do_reason(question)
             self.show_trace(question, trace)
             tag = color("[推理]", "yellow")
             print(f"{color('小AI', 'green')} {tag}: {answer or '（没有找到可靠证据，试试换个问法）'}")
@@ -468,6 +503,16 @@ class ChatWindow:
             else:
                 print(color(f"当前：{'自言自语' if self.monologue else '步骤式'}；"
                             "用法: /cot on  或  /cot off", "dim"))
+        elif cmd == "/engine":
+            mode = arg.strip().lower()
+            if mode in ("classic", "deep"):
+                self.engine = mode
+                self.deep_nodes = None
+                print(color(f"推理引擎已切到 {mode}"
+                            + ("：思考预算/多假设/验证/回溯" if mode == "deep" else "：旧版线性链"), "dim"))
+            else:
+                print(color(f"当前引擎: {getattr(self, 'engine', 'classic')}；"
+                            "用法: /engine classic  或  /engine deep", "dim"))
         elif cmd == "/presets":
             list_presets()
         elif cmd == "/reset":
@@ -516,6 +561,12 @@ def main():
                         help="知识库和语料都没接住时自动尝试联网推理")
     parser.add_argument("--no-monologue", action="store_true",
                         help="思考链用步骤式而非自言自语式（默认自言自语）")
+    parser.add_argument("--engine", choices=["classic", "deep"], default="deep",
+                        help="推理引擎：deep 自适应慢思考（默认），classic 旧线性链（窗口内 /engine 可切）")
+    parser.add_argument("--max-hypotheses", type=int, default=3,
+                        help="deep 引擎最多尝试几条假设（默认 3）")
+    parser.add_argument("--max-backtracks", type=int, default=2,
+                        help="deep 引擎最多回溯几次（默认 2）")
     parser.add_argument("--device", choices=["cpu", "gpu"], default="cpu",
                         help="计算设备；gpu 需装 CuPy（默认 cpu）")
     args = parser.parse_args()

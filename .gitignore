@@ -6,6 +6,8 @@ __pycache__/
 # 本机打包备份，体积很大，不入库
 SinAI.zip
 SinAI (2).zip
+docs-php.zip
+web.zip
 
 # 本地数据与训练产物不入库，用 prepare_crosswoz.py / train 命令重建
 checkpoints/
@@ -17,6 +19,7 @@ data/*.log
 data/chat_history.json
 data/chat_settings.json
 data/training_curves.html
+data/plus_training_curves.html
 # 开放平台本地数据（账号哈希、会话、API Key 哈希、用量记录，不入库）
 data/api_keys.json
 data/api_users.json

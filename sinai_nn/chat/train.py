@@ -194,15 +194,22 @@ def train_chat_model(model, tokenizer, steps=400, batch_size=16, seq_len=48,
         return history
 
     early_stopped = False
+    stopped_by_signal = False
     for step in range(start_step, int(steps) + 1):
         # 收到停止请求：把已完成的最新一步存成断点，然后干净退出。
+        # 没有 --resume 时也要存盘：优先写段末断点，其次写默认路径，
+        # 避免「Ctrl+C 看似存了、实际 resume_from=None 什么都没写」。
         if _STOP_EVENT.is_set():
+            stopped_by_signal = True
             done = step - 1
-            if done >= start_step - 1 and resume_from:
-                save_checkpoint(resume_from, model, optimizer, done, rng,
-                                smooth, best_smooth, history)
+            target = resume_from or final_checkpoint or "checkpoints/chat.resume.npz"
+            if done >= start_step - 1:
+                save_checkpoint(target, model, optimizer, done, rng,
+                                smooth, best_smooth, history,
+                                best_params=best_raw_params,
+                                best_raw=best_raw, best_raw_step=best_raw_step)
             if verbose:
-                print(f"\n收到停止请求，已在第 {done} 步存盘 → {resume_from}")
+                print(f"\n收到停止请求，已在第 {done} 步存盘 → {target}")
             break
 
         # 余弦衰减：前期大步学，后期小步收敛，避免末段 loss 反弹
@@ -222,13 +229,15 @@ def train_chat_model(model, tokenizer, steps=400, batch_size=16, seq_len=48,
         smooth = float(loss) if smooth is None else 0.95 * smooth + 0.05 * float(loss)
         if restore_best and smooth < best_smooth:
             best_smooth = smooth
-            best_params = [param.copy() for _, param, _ in model.parameters()]
+            # 权重快照拉回 CPU 保存：训练中仅用于结束时恢复/存断点，不参与计算。
+            # 留在 GPU 会多占一份完整参数（大模型上直接导致 OOM）。
+            best_params = [to_numpy(param) for _, param, _ in model.parameters()]
 
         # 原始 loss 口径的最低点：早停判据，与上面的 EMA 平滑口径独立
         best_raw, stale, improved = early_stop_state(loss, best_raw, stale, patience)
         if improved:
             best_raw_step = step
-            best_raw_params = [param.copy() for _, param, _ in model.parameters()]
+            best_raw_params = [to_numpy(param) for _, param, _ in model.parameters()]
 
         if verbose and (step == start_step or step % log_every == 0 or step == steps):
             extra = f"  raw_best={best_raw:.4f}@{best_raw_step}  stale={stale}" if patience else ""
@@ -250,7 +259,8 @@ def train_chat_model(model, tokenizer, steps=400, batch_size=16, seq_len=48,
                       f"（最低 {best_raw:.4f} @ 第 {best_raw_step} 步，当前第 {step} 步）")
             if best_raw_params is not None:
                 for (_, param, _), snapshot in zip(model.parameters(), best_raw_params):
-                    param[...] = snapshot
+                    # 快照存在 CPU，先上传回当前设备再赋值（CuPy 不接受 CPU 数组直接 [...] 赋值）
+                    param[...] = asarray(snapshot)
                 if verbose:
                     print(f"已恢复原始 loss 最低点的权重：第 {best_raw_step} 步")
             elif verbose:
@@ -267,8 +277,10 @@ def train_chat_model(model, tokenizer, steps=400, batch_size=16, seq_len=48,
                 print(f"早停断点已保存 → {target}")
             break
 
-    # 分段接力用：最后一步的完整状态（优化器/RNG 与参数一致），在恢复最优权重前保存
-    if final_checkpoint and not early_stopped and start_step <= int(steps):
+    # 分段接力用：最后一步的完整状态（优化器/RNG 与参数一致），在恢复最优权重前保存。
+    # 被 Ctrl+C 中断时绝不能走这里：否则会写一份「step=1000」的假完成断点，
+    # 下次 --resume 会误判为已跑完而直接退出。中断的断点已由上面的 SIGINT 分支写好。
+    if final_checkpoint and not early_stopped and not stopped_by_signal and start_step <= int(steps):
         save_checkpoint(final_checkpoint, model, optimizer, int(steps), rng,
                         smooth, best_smooth, history,
                         best_params=best_raw_params,
@@ -280,13 +292,13 @@ def train_chat_model(model, tokenizer, steps=400, batch_size=16, seq_len=48,
         # 默认行为：跑满设定步数，但交出去的是原始 loss 最低点的权重
         if best_raw_params is not None:
             for (_, param, _), snapshot in zip(model.parameters(), best_raw_params):
-                param[...] = snapshot
+                param[...] = asarray(snapshot)
             if verbose:
                 print(f"恢复原始 loss 最低的权重：loss={best_raw:.4f} @ 第 {best_raw_step} 步")
         elif best_params is not None:
             # 兼容旧断点：没有 bp{i} 快照时退回 EMA 平滑口径
             for (_, param, _), snapshot in zip(model.parameters(), best_params):
-                param[...] = snapshot
+                param[...] = asarray(snapshot)
             if verbose:
                 print(f"恢复平滑 loss 最低的权重：smooth={best_smooth:.4f}")
     return history

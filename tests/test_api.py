@@ -231,7 +231,8 @@ class ApiTestCase(unittest.TestCase):
         self.assertEqual(body["model"], "sinai-chat")
         choice = body["choices"][0]
         self.assertEqual(choice["message"]["role"], "assistant")
-        self.assertIn("回答：你好", choice["message"]["content"])
+        self.assertEqual(choice["message"]["content"], "推理答案")
+        self.assertEqual(self.engine.calls[0][0], "reason")  # sinai-chat 路由到推理链
         self.assertEqual(choice["finish_reason"], "stop")
         # system 内容计入 prompt_tokens（提示词注入入口）
         self.assertEqual(body["usage"]["prompt_tokens"], len("你是助手") + len("你好"))
@@ -246,7 +247,8 @@ class ApiTestCase(unittest.TestCase):
         status, body, _ = self.request("/v1/chat/completions", payload,
                                        self.auth_headers())
         self.assertEqual(status, 200)
-        self.assertIn("回答：最后一句", body["choices"][0]["message"]["content"])
+        self.assertEqual(self.engine.calls[0][1], "最后一句")  # 取最后一条 user 消息
+        self.assertEqual(body["choices"][0]["message"]["content"], "推理答案")
 
     def test_chat_completions_reason_model(self):
         self.start()
@@ -280,7 +282,7 @@ class ApiTestCase(unittest.TestCase):
         self.assertEqual(chunks[-1]["choices"][0]["finish_reason"], "stop")
         content = "".join(chunk["choices"][0]["delta"].get("content", "")
                           for chunk in chunks)
-        self.assertIn("回答：你好", content)
+        self.assertIn("推理答案", content)
 
     def test_chat_completions_validation(self):
         self.start()
@@ -335,8 +337,8 @@ class TestPromptInjection(unittest.TestCase):
             "messages": [{"role": "system", "content": "背景：小AI用 NumPy 手写"},
                          {"role": "user", "content": "它是什么写的"}]})
         # 「背景：」前缀会被 parse_instruction 剥掉，只留实质内容
-        self.assertIn("注入:小AI用 NumPy", body["choices"][0]["message"]["content"])
-        self.assertIn("小AI用 NumPy", self.engine.calls[0][5] or "")
+        self.assertEqual(body["choices"][0]["message"]["content"], "推理答案")
+        self.assertIn("小AI用 NumPy", self.engine.calls[0][3] or "")  # reason 的 instruction 位
 
     def test_custom_instruction_reaches_engine(self):
         body = self.request("/api/ask", {
@@ -362,6 +364,70 @@ class TestPromptInjection(unittest.TestCase):
             "messages": [{"role": "system", "content": "请一步一步思考"},
                          {"role": "user", "content": "为什么天是蓝的"}]})
         self.assertEqual(self.engine.calls[0][0], "reason")
+
+
+class TestModelRouting(unittest.TestCase):
+    """模型名不变，仅路由行为升级：sinai-chat→推理链，sinai-reason→深度引擎。"""
+
+    class RoutedEngine(FakeEngine):
+        """带 model 属性的替身，才会触发 deep_reason 分支。"""
+
+        def __init__(self):
+            super().__init__()
+            self.model = object()  # 标记"真实引擎"
+
+        def deep_reason(self, question, use_web=None, instruction=None,
+                        budget=None, max_hypotheses=None, max_backtracks=None):
+            self.calls.append(("deep_reason", question, use_web, instruction))
+            return {"question": question, "answer": "深度答案", "nodes": [
+                {"stage": "理解", "detail": "问题类型：定义", "confidence": 0.0, "meta": {}},
+                {"stage": "综合", "detail": "引用 内置常识", "confidence": 0.9, "meta": {}},
+            ]}
+
+    def setUp(self):
+        self.engine = self.RoutedEngine()
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.engine))
+        self.server.daemon_threads = True
+        self.thread = threading.Thread(target=self.server.serve_forever,
+                                       kwargs={"poll_interval": 0.05}, daemon=True)
+        self.thread.start()
+        self.base = "http://127.0.0.1:%d" % self.server.server_port
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+
+    def request(self, payload):
+        req = urllib.request.Request(
+            self.base + "/v1/chat/completions",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    def test_sinai_chat_routes_to_reason(self):
+        body = self.request({"model": "sinai-chat",
+                             "messages": [{"role": "user", "content": "素数是什么"}]})
+        self.assertEqual(self.engine.calls[0][0], "reason")
+        self.assertNotIn("reasoning_content", body["choices"][0]["message"])
+        self.assertEqual(body["model"], "sinai-chat")
+
+    def test_sinai_reason_routes_to_deep(self):
+        body = self.request({"model": "sinai-reason",
+                             "messages": [{"role": "user", "content": "素数是什么"}]})
+        self.assertEqual(self.engine.calls[0][0], "deep_reason")
+        msg = body["choices"][0]["message"]
+        self.assertEqual(msg["content"], "深度答案")
+        self.assertIn("reasoning_content", msg)
+        self.assertEqual(body["model"], "sinai-reason")
+
+    def test_model_ids_unchanged(self):
+        req = urllib.request.Request(self.base + "/v1/models")
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+        ids = [item["id"] for item in body["data"]]
+        self.assertEqual(ids, ["sinai-chat", "sinai-reason"])
 
 
 if __name__ == "__main__":

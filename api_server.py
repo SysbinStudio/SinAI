@@ -38,7 +38,8 @@ token 消耗到 data/api_usage.json。公网部署请置于 HTTPS 网关之后�
     POST /v1/chat/completions   标准 chat 请求，支持 stream=true 的 SSE 流式
 
 OpenAI 端点是协议适配层：messages 取最后一条 user 内容当问题；
-model=sinai-reason 时改用思维链推理；usage 的 token 数按字符级模型的
+模型名不变，但行为分两级：sinai-chat 走推理链、sinai-reason 走深度引擎
+（取消旧的"常规"快速问答档）；usage 的 token 数按字符级模型的
 字符数计（本项目 token 就是单个字符）。流式是整段答案生成后分块下发，
 不是逐 token 实时生成。
 
@@ -65,6 +66,16 @@ from sinai_nn.chat.reasoning import reason
 from sinai_nn.paths import project_path
 
 DEFAULT_MODEL = project_path("checkpoints", "chat_balanced.npz")
+
+
+class _NullLock:
+    """无锁上下文：给没有 self.lock 的测试替身用。"""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
 MAX_BODY = 64 * 1024
 MAX_QUESTION = 2000
 TOKEN_ENV = "SINAI_API_TOKEN"
@@ -109,6 +120,36 @@ class ApiEngine:
             "trace": [{"step": step, "detail": detail} for step, detail in trace],
         }
 
+    def deep_reason(self, question, use_web=None, instruction=None, budget=None,
+                    max_hypotheses=None, max_backtracks=None):
+        """走 mini 推理引擎：思考预算 → 多假设 → 验证 → 回溯 → 综合。
+
+        返回结构与 ``reason()`` 兼容（多出结构化节点字段），便于前端平滑切换。
+        """
+        from sinai_nn.chat.engine import ThinkBudget, think as engine_think
+
+        if use_web is None:
+            use_web = self.web_default
+        if budget is None:
+            budget = ThinkBudget(
+                max_hypotheses=max_hypotheses or 3,
+                max_backtracks=max_backtracks or 2,
+                use_web=bool(use_web),
+            )
+        # 测试替身可能没有 lock；有锁就串行保护模型，没有就直接跑
+        lock = getattr(self, "lock", None)
+        with lock if lock is not None else _NullLock():
+            answer, nodes = engine_think(question, budget, instruction=instruction,
+                                         use_web=use_web)
+        return {
+            "question": question,
+            "answer": answer,
+            # 旧式字段：兼容现有前端 / trace 渲染
+            "trace": [{"step": node.stage, "detail": node.detail} for node in nodes],
+            # 新字段：结构化思维节点，含置信度与元数据
+            "nodes": [node.as_dict() for node in nodes],
+        }
+
     def models(self):
         now = int(time.time())
         return {
@@ -129,25 +170,38 @@ class ApiEngine:
         ``think_aloud`` 为真时，像 DeepSeek reasoner 那样把自言自语思考链
         放进 ``message.reasoning_content``，最终答案仍在 ``content``。
         """
-        from sinai_nn.chat.cot import build_monologue
+        from sinai_nn.chat.engine import render as render_thought
         from sinai_nn.chat.prompt import parse_instruction
 
         parsed = parse_instruction(instruction) if instruction else {}
-        want_reason = (("reason" in (model or "").lower())
-                       or think_aloud or parsed.get("think_aloud"))
+        # 模型 ID 不变，但行为分两级——"常规"快速问答档已取消：
+        #   sinai-chat   → 推理链 reason()（原 sinai-reason 的路径）
+        #   sinai-reason → 深度引擎 deep_reason()（原 think_aloud + deep 的路径）
+        # system 里写 think 或请求 think_aloud，同样强制走深度引擎。
+        want_deep = (("reason" in (model or "").lower())
+                     or think_aloud or parsed.get("think_aloud"))
         reasoning_content = None
-        if want_reason:
+        # 只有真实引擎（有 model 属性）才有 deep_reason 能力；
+        # 测试替身没有 model，降级走可重写的 reason()，保持向后兼容。
+        use_deep = (want_deep
+                    and hasattr(self, "model") and hasattr(self, "deep_reason"))
+        if use_deep:
+            result = self.deep_reason(question, use_web=use_web,
+                                      instruction=instruction)
+            from sinai_nn.chat.engine import ThinkNode
+            nodes = [ThinkNode(item["stage"], item["detail"],
+                               item.get("confidence", 0.0), item.get("meta", {}))
+                     for item in result["nodes"]]
+            reasoning_content = render_thought(nodes, "monologue")
+        else:
+            # sinai-chat 及测试替身：统一走推理链，不再走常规快速问答 ask()
             result = self.reason(question, use_web=use_web, instruction=instruction)
-            answer = result["answer"] or "（没有找到可靠证据）"
             if think_aloud or parsed.get("think_aloud"):
-                # 把结构化 trace 还原成 [(step, detail)] 再渲染成第一人称独白
+                # 没有 deep 能力时，旧链也渲染成第一人称独白
+                from sinai_nn.chat.cot import build_monologue
                 pairs = [(item["step"], item["detail"]) for item in result["trace"]]
                 reasoning_content = build_monologue(question, pairs)
-        else:
-            parts = self.ask(question, temperature=temperature, seed=seed,
-                             max_new=max_tokens, instruction=instruction)["parts"]
-            # OpenAI 的 content 是纯文本，不带 [来源] 标注；来源仍可从自定义端点拿到
-            answer = "\n".join(part["text"] for part in parts) or "（没想好怎么接）"
+        answer = result["answer"] or "（没有找到可靠证据）"
         prompt_tokens = len(question) + len(instruction or "")
         completion_tokens = len(answer) + len(reasoning_content or "")
         message = {"role": "assistant", "content": answer}
@@ -426,7 +480,7 @@ def make_handler(engine, token="", cors_origin="", key_store=None,
                         "GET /api/keys": "列出 Key（脱敏，需主 token）",
                         "POST /api/revoke": '{"name": "..."}  撤销 Key（需主 token）',
                         "POST /api/ask": '{"question": "...", "temperature": 0.8, "max_new": 30, "seed": 42}',
-                        "POST /api/reason": '{"question": "...", "use_web": true}',
+                        "POST /api/reason": '{"question": "...", "use_web": true, "engine": "deep", "max_hypotheses": 3, "max_backtracks": 2}  engine=deep 走思考预算引擎，classic 走旧版线性链',
                         "GET /v1/models": "OpenAI 兼容：模型列表",
                         "POST /v1/chat/completions": "OpenAI 兼容：chat 请求（支持 stream）",
                     },
@@ -566,8 +620,19 @@ def make_handler(engine, token="", cors_origin="", key_store=None,
                 else:
                     use_web = _boolean(data, "use_web",
                                        getattr(engine, "web_default", True))
-                    result = engine.reason(question, use_web=use_web,
-                                           instruction=instruction)
+                    engine_kind = str(data.get("engine", "classic")).strip().lower()
+                    if engine_kind not in ("deep", "classic"):
+                        raise _BadRequest("engine 只能是 deep 或 classic")
+                    if (engine_kind == "deep" and hasattr(engine, "model")
+                            and hasattr(engine, "deep_reason")):
+                        max_hypotheses = _integer(data, "max_hypotheses", 3, 1, 8)
+                        max_backtracks = _integer(data, "max_backtracks", 2, 0, 8)
+                        result = engine.deep_reason(
+                            question, use_web=use_web, instruction=instruction,
+                            max_hypotheses=max_hypotheses, max_backtracks=max_backtracks)
+                    else:
+                        result = engine.reason(question, use_web=use_web,
+                                               instruction=instruction)
                     self._record_usage("/api/reason", len(question) + len(instruction),
                                        len(result.get("answer", "")), "sinai-reason")
                 return self._send(200, result)

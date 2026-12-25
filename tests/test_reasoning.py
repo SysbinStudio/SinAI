@@ -139,8 +139,9 @@ class TestChitChatGuard(unittest.TestCase):
         def forbidden(*args, **kwargs):
             self.fail("闲聊句不应触发检索")
 
-        answer, trace = reason("我喜欢你", web_searcher=forbidden)
-        self.assertEqual(answer, "")
+        answer, trace = reason("晚安", web_searcher=forbidden)
+        # 闲聊也必须有得体回应；空串会被 API 误兜底成「没有找到可靠证据」。
+        self.assertEqual(answer, "晚安下次聊")
         self.assertTrue(any("闲聊" in detail for _, detail in trace))
         self.assertFalse(any(step == "检索" for step, _ in trace))
 

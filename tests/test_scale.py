@@ -37,9 +37,25 @@ class TestConfig(unittest.TestCase):
         self.assertFalse(config.fits_in_memory(True))
 
     def test_presets_increasing(self):
-        names = ["tiny", "small", "medium", "large", "72b"]
+        names = ["tiny", "small", "medium", "big", "plus", "large", "72b"]
         counts = [get_preset(name).n_params for name in names]
         self.assertEqual(counts, sorted(counts))
+
+    def test_big_preset_fits_12gb_gpu(self):
+        """big 是 12GB 显存卡甜点档：约 5.6 亿参数，训练约 8.4 GB。"""
+        config = get_preset("big")
+        self.assertGreater(config.n_params, 500_000_000)
+        self.assertLess(config.n_params, 600_000_000)
+        self.assertGreater(config.memory_gb(True), 8.0)
+        self.assertLess(config.memory_gb(True), 9.5)
+
+    def test_plus_preset_fits_24gb_gpu(self):
+        """plus 是 24GB 显存卡甜点档：约 9.3 亿参数，训练约 13.9 GB。"""
+        config = get_preset("plus")
+        self.assertGreater(config.n_params, 900_000_000)
+        self.assertLess(config.n_params, 1_000_000_000)
+        self.assertGreater(config.memory_gb(True), 13.0)
+        self.assertLess(config.memory_gb(True), 15.0)
 
 
 class TestSharding(unittest.TestCase):
