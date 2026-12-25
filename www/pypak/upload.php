@@ -35,7 +35,7 @@ $indexUrl = $origin . pypak_base_url() . '/simple';
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>上传 wheel — PyPak</title>
+<title>上传 wheel — SysbinPyPak</title>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('pypak_theme')||'light';}catch(e){}</script>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -44,7 +44,7 @@ $indexUrl = $origin . pypak_base_url() . '/simple';
   <aside class="sidebar">
     <div class="brand">
       <div class="brand-mark">P</div>
-      <div class="brand-text"><strong>PyPak</strong><span>私有 Python 包源</span></div>
+      <div class="brand-text"><strong>SysbinPyPak</strong><span>Sysbin 的 Python 包源</span></div>
     </div>
     <nav class="nav">
       <div class="nav-group">

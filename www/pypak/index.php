@@ -1,5 +1,5 @@
 <?php
-/** PyPak 首页：WebWiki 风格，包列表、安装命令与 PEP 503 索引入口。 */
+/** SysbinPyPak 首页：WebWiki 风格，自动列出所有包的安装命令与 wheel。 */
 declare(strict_types=1);
 require_once __DIR__ . '/lib.php';
 
@@ -7,8 +7,6 @@ $origin = rtrim($PYPAK_PUBLIC_ORIGIN, '/');
 $indexUrl = $origin . pypak_base_url() . '/simple';
 $packages = pypak_packages();
 $wheels = pypak_wheels();
-$installCmd = 'pip install -i ' . $indexUrl . ' sinai';
-$upgradeCmd = 'pip install --upgrade -i ' . $indexUrl . ' sinai';
 $uploadEnabled = $PYPAK_TOKEN !== '';
 ?>
 <!doctype html>
@@ -16,7 +14,7 @@ $uploadEnabled = $PYPAK_TOKEN !== '';
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PyPak · 私有 Python 包源</title>
+<title>SysbinPyPak · Sysbin 的 Python 包源</title>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('pypak_theme')||'light';}catch(e){}</script>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -26,8 +24,8 @@ $uploadEnabled = $PYPAK_TOKEN !== '';
     <div class="brand">
       <div class="brand-mark">P</div>
       <div class="brand-text">
-        <strong>PyPak</strong>
-        <span>私有 Python 包源</span>
+        <strong>SysbinPyPak</strong>
+        <span>Sysbin 的 Python 包源</span>
       </div>
     </div>
 
@@ -62,7 +60,7 @@ $uploadEnabled = $PYPAK_TOKEN !== '';
   <main class="main">
     <header class="topbar">
       <div class="breadcrumb">
-        <span>包源</span><span class="sep">/</span><strong>PyPak</strong>
+        <span>包源</span><span class="sep">/</span><strong>SysbinPyPak</strong>
       </div>
       <div class="top-actions">
         <button id="themeBtn" class="btn btn-ghost theme-btn" title="切换主题" aria-label="切换主题">🌙</button>
@@ -71,23 +69,23 @@ $uploadEnabled = $PYPAK_TOKEN !== '';
 
     <div class="view">
       <article class="markdown-body">
-        <h1>SinAI PyPak <span class="tag">PEP 503</span></h1>
-        <p>自建 Python 包源，直接通过 <code>pip -i</code> 安装。共 <?= count($packages) ?> 个包 / <?= count($wheels) ?> 个 wheel，索引地址 <code><?= htmlspecialchars($indexUrl, ENT_QUOTES) ?></code>。</p>
+        <h1>SysbinPyPak <span class="tag">PEP 503</span></h1>
+        <p>Sysbin 的私有 Python 包源，所有自打包集中在这里，通过 <code>pip -i</code> 单次指定源安装。当前收录 <?= count($packages) ?> 个包 / <?= count($wheels) ?> 个 wheel，索引地址 <code><?= htmlspecialchars($indexUrl, ENT_QUOTES) ?></code>。</p>
 
-        <h2>安装与升级</h2>
-        <div class="code-wrap">
-          <span class="code-lang">bash</span>
-          <button class="copy-btn" data-copy="<?= htmlspecialchars($installCmd, ENT_QUOTES) ?>">复制</button>
-          <pre class="md-code"><code><?= htmlspecialchars($installCmd, ENT_QUOTES) ?></code></pre>
-        </div>
-        <div class="code-wrap">
-          <span class="code-lang">bash</span>
-          <button class="copy-btn" data-copy="<?= htmlspecialchars($upgradeCmd, ENT_QUOTES) ?>">复制</button>
-          <pre class="md-code"><code><?= htmlspecialchars($upgradeCmd, ENT_QUOTES) ?></code></pre>
-        </div>
+        <h2>安装</h2>
+        <?php foreach (array_keys($packages) as $norm):
+            $cmd = 'pip install -i ' . $indexUrl . ' ' . $norm; ?>
+          <h3><?= htmlspecialchars($norm) ?></h3>
+          <div class="code-wrap">
+            <span class="code-lang">bash</span>
+            <button class="copy-btn" data-copy="<?= htmlspecialchars($cmd, ENT_QUOTES) ?>">复制</button>
+            <pre class="md-code"><code><?= htmlspecialchars($cmd, ENT_QUOTES) ?></code></pre>
+          </div>
+        <?php endforeach; ?>
+        <p>升级任意包：<code>pip install --upgrade -i <?= htmlspecialchars($indexUrl, ENT_QUOTES) ?> &lt;包名&gt;</code></p>
 
         <blockquote>
-          <p><strong>只对 sinai 单次指定 <code>-i</code></strong>，不要设置全局 <code>index-url</code>——那会让所有 pip 安装都指向本站，既装不到其他包，也会把流量全压到你的服务器。</p>
+          <p><strong>只对需要的包单次指定 <code>-i</code></strong>，不要设置全局 <code>index-url</code>——那会让所有 pip 安装都指向本站，既装不到 PyPI 上的其他包，也会把流量全压到你的服务器。</p>
         </blockquote>
 
         <h2>包列表</h2>

@@ -1,4 +1,4 @@
-/* PyPak 页面样式：参考 WebWiki 的侧边栏 / 双主题 / 代码块风格 */
+/* SysbinPyPak 页面样式：参考 WebWiki 的侧边栏 / 双主题 / 代码块风格 */
 :root, [data-theme="light"] {
   --sidebar: #111827;
   --sidebar-2: #1f2937;
@@ -150,6 +150,7 @@ body {
 }
 .markdown-body h1 { font-size: 30px; margin-top: 0; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
 .markdown-body h2 { font-size: 22px; }
+.markdown-body h3 { font-size: 18px; }
 .markdown-body p { margin: 0 0 1em; }
 .markdown-body a { color: var(--accent-dark); text-decoration: none; }
 .markdown-body a:hover { text-decoration: underline; }

@@ -1,5 +1,5 @@
 <?php
-/** PyPak 配置：把整个 pypak 目录部署到网站根下的 www/pypak/ 即可。 */
+/** SysbinPyPak 配置：把整个 pypak 目录部署到网站根下的 www/pypak/ 即可。 */
 declare(strict_types=1);
 
 // 对外域名（首页安装命令使用）；也可用环境变量 PYPAK_ORIGIN 覆盖

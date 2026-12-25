@@ -1,5 +1,5 @@
 <?php
-/** PyPak 公共函数：PEP 503 包名规范化、wheel 解析、扫描与 URL 生成。 */
+/** SysbinPyPak 公共函数：PEP 503 包名规范化、wheel 解析、扫描与 URL 生成。 */
 declare(strict_types=1);
 
 require_once __DIR__ . '/config.php';

@@ -7,7 +7,7 @@ header('Content-Type: text/html; charset=utf-8');
 header('Cache-Control: no-cache');
 
 echo '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
-    . '<title>Simple index — PyPak</title></head><body>' . "\n";
+    . '<title>Simple index — SysbinPyPak</title></head><body>' . "\n";
 foreach (array_keys(pypak_packages()) as $norm) {
     $esc = htmlspecialchars($norm, ENT_QUOTES, 'UTF-8');
     echo '<a href="' . $esc . '/">' . $esc . '</a><br>' . "\n";
