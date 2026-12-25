@@ -1,12 +1,19 @@
 """项目路径解析：默认路径相对项目根，不受启动目录影响。
 
-从任意目录启动 ``chat_window.py`` / ``chat.py`` / ``run.py`` 时，
+源码检出时，从任意目录启动 ``chat_window.py`` / ``chat.py`` / ``run.py``，
 ``checkpoints/`` 和 ``data/`` 都能按项目根定位。
+以 pip 包形式安装到 site-packages 后没有源码树，改为按当前工作目录定位，
+这样在任意目录运行 ``sinai`` 命令都会读写该目录下的模型与数据。
 """
 
 import os
 
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_SOURCE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PROJECT_ROOT = (
+    _SOURCE_ROOT
+    if os.path.isfile(os.path.join(_SOURCE_ROOT, "pyproject.toml"))
+    else os.getcwd()
+)
 
 
 def project_path(*parts):

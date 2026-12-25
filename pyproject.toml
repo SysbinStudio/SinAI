@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sinai"
+version = "0.1.0"
+description = "纯 NumPy 手写神经网络、对话推理引擎与 OpenAI 兼容 API 平台"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "numpy>=1.24",
+]
+
+[project.optional-dependencies]
+gpu = ["cupy-cuda12x>=13.0"]
+dev = ["pytest>=7.0", "build>=1.0"]
+
+[project.scripts]
+sinai = "chat:main"
+sinai-api = "api_server:main"
+sinai-run = "run:main"
+sinai-gui = "chat_window:main"
+sinai-distill = "distill:main"
+sinai-distill-cot = "distill_cot:main"
+sinai-plot = "plot_training:main"
+sinai-prepare-crosswoz = "prepare_crosswoz:main"
+
+[tool.setuptools]
+py-modules = [
+    "chat", "api_server", "run", "chat_window",
+    "distill", "distill_cot", "plot_training", "prepare_crosswoz",
+]
+
+[tool.setuptools.packages.find]
+include = ["sinai_nn*"]
+exclude = ["tests*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

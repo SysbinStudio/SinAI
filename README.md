@@ -11,6 +11,28 @@
 
 ---
 
+## 以 Python 包安装（`package` 分支）
+
+```bash
+pip install .                 # 安装为 sinai 包
+pip install -e .              # 开发模式（改代码即时生效）
+pip install ".[gpu]"          # 额外安装 CuPy（CUDA 12，用于 --device gpu）
+```
+
+安装后可用统一命令，原仓库根目录脚本（`python chat.py ...` 等）保持完全兼容：
+
+| 命令 | 对应脚本 |
+| --- | --- |
+| `sinai` | `chat.py`（`train` / `ask` / `reason` / `window`） |
+| `sinai-api` | `api_server.py`（HTTP / OpenAI 兼容 API） |
+| `sinai-gui` | `chat_window.py`（桌面对话窗口） |
+| `sinai-run` | `run.py`（多任务网络） |
+| `sinai-distill` / `sinai-distill-cot` / `sinai-plot` / `sinai-prepare-crosswoz` | 同名根目录脚本 |
+
+包安装后 `checkpoints/` 与 `data/` 按**当前工作目录**定位：把模型权重与数据放进运行目录，再执行 `sinai ask "你好"` 即可；源码检出运行时仍按项目根定位，行为不变。
+
+---
+
 ## 快速开始
 
 ```bash
