@@ -3,9 +3,8 @@
 declare(strict_types=1);
 require_once __DIR__ . '/lib.php';
 
-$scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
-$host = $_SERVER['HTTP_HOST'] ?? 'localhost:8000';
-$indexUrl = $scheme . '://' . $host . pypak_base_url() . '/simple';
+$origin = rtrim($PYPAK_PUBLIC_ORIGIN, '/');
+$indexUrl = $origin . pypak_base_url() . '/simple';
 $packages = pypak_packages();
 $wheels = pypak_wheels();
 $installCmd = 'pip install -i ' . $indexUrl . ' sinai';
