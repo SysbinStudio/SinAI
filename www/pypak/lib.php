@@ -118,6 +118,8 @@ function pypak_highlight_bash(string $cmd): string
             $cls = 'tk-str';
         } elseif (in_array($tok, $subcmds, true)) {
             $cls = 'tk-kw';
+        } elseif (preg_match('/^"?[A-Za-z0-9_.-]+(>=|==|~=|<=|>|<)[^"]*"?$/', $tok)) {
+            $cls = 'tk-num';
         } elseif (preg_match('/^[A-Za-z0-9_.-]+$/', $tok)) {
             $cls = 'tk-num';
         } else {

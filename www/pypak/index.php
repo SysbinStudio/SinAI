@@ -73,8 +73,18 @@ $uploadEnabled = $PYPAK_TOKEN !== '';
         <p>Sysbin 的私有 Python 包源，所有自打包集中在这里，通过 <code>pip -i</code> 单次指定源安装。当前收录 <?= count($packages) ?> 个包 / <?= count($wheels) ?> 个 wheel，索引地址 <code><?= htmlspecialchars($indexUrl, ENT_QUOTES) ?></code>。</p>
 
         <h2>安装</h2>
+        <p>本站只托管自打包 wheel，不镜像 PyPI 依赖。先按需从 PyPI 安装依赖，再用 <code>--no-deps -i</code> 只从本站装包本体：</p>
+        <?php
+            $depsCmd = 'pip install "numpy>=1.24" -i https://pypi.tuna.tsinghua.edu.cn/simple';
+            $upgradeHint = 'pip install --upgrade --no-deps -i ' . $indexUrl . ' <包名>';
+        ?>
+        <div class="code-wrap">
+          <span class="code-lang">bash</span>
+          <button class="copy-btn" data-copy="<?= htmlspecialchars($depsCmd, ENT_QUOTES) ?>">复制</button>
+          <pre class="md-code"><code><?= pypak_highlight_bash($depsCmd) ?></code></pre>
+        </div>
         <?php foreach (array_keys($packages) as $norm):
-            $cmd = 'pip install -i ' . $indexUrl . ' ' . $norm; ?>
+            $cmd = 'pip install --no-deps -i ' . $indexUrl . ' ' . $norm; ?>
           <h3><?= htmlspecialchars($norm) ?></h3>
           <div class="code-wrap">
             <span class="code-lang">bash</span>
@@ -82,10 +92,10 @@ $uploadEnabled = $PYPAK_TOKEN !== '';
             <pre class="md-code"><code><?= pypak_highlight_bash($cmd) ?></code></pre>
           </div>
         <?php endforeach; ?>
-        <p>升级任意包：<code>pip install --upgrade -i <?= htmlspecialchars($indexUrl, ENT_QUOTES) ?> &lt;包名&gt;</code></p>
+        <p>升级任意包：<code><?= htmlspecialchars($upgradeHint, ENT_QUOTES) ?></code></p>
 
         <blockquote>
-          <p><strong>只对需要的包单次指定 <code>-i</code></strong>，不要设置全局 <code>index-url</code>——那会让所有 pip 安装都指向本站，既装不到 PyPI 上的其他包，也会把流量全压到你的服务器。</p>
+          <p><strong>为什么必须分两步？</strong><code>-i</code> 会替换默认索引，直接 <code>pip install -i ... sinai</code> 会让 numpy 等依赖也只在本站查找而失败；而 PyPI 上存在同名 <code>sinai</code> 包，用 <code>--extra-index-url</code> 又可能误装公网包。所以依赖单独装、本体用 <code>--no-deps -i</code>。另外不要设置全局 <code>index-url</code>，避免所有 pip 安装都指向本站。</p>
         </blockquote>
 
         <h2>包列表</h2>
