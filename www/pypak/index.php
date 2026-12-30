@@ -89,6 +89,19 @@ $uploadEnabled = $PYPAK_TOKEN !== '';
             <button class="copy-btn" data-copy="<?= htmlspecialchars($cmd, ENT_QUOTES) ?>">复制</button>
             <pre class="md-code"><code><?= pypak_highlight_bash($cmd) ?></code></pre>
           </div>
+          <?php if (!empty($PYPAK_USAGE[$norm])): ?>
+            <p>使用示例（模型权重不随包分发，把 <code>chat.npz</code> 放到运行目录的 <code>checkpoints/</code>）：</p>
+            <?php foreach ($PYPAK_USAGE[$norm] as $example): ?>
+              <div class="code-wrap">
+                <span class="code-lang">bash</span>
+                <button class="copy-btn" data-copy="<?= htmlspecialchars($example, ENT_QUOTES) ?>">复制</button>
+                <pre class="md-code"><code><?= pypak_highlight_bash($example) ?></code></pre>
+              </div>
+            <?php endforeach; ?>
+            <?php if (!empty($PYPAK_USAGE_NOTES[$norm])): ?>
+              <p><?= $PYPAK_USAGE_NOTES[$norm] ?></p>
+            <?php endif; ?>
+          <?php endif; ?>
         <?php endforeach; ?>
         <p>升级任意包：<code><?= htmlspecialchars($upgradeHint, ENT_QUOTES) ?></code></p>
 

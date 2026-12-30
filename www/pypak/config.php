@@ -14,3 +14,16 @@ $PYPAK_PACKAGES_DIR = __DIR__ . '/packages';
 // 上传口令从环境变量读取，未设置则禁用上传；不要把明文密码写进代码
 $PYPAK_TOKEN = getenv('PYPAK_TOKEN') ?: '';
 $PYPAK_MAX_UPLOAD = 50 * 1024 * 1024; // 50 MB
+
+// 各包的使用示例（首页安装命令下方展示），键为规范化包名
+$PYPAK_USAGE = [
+    'sinai' => [
+        'sinai ask "你好"',
+        'sinai reason "1+1等于几" --no-web',
+        'sinai-gui',
+        'sinai-api --port 8000',
+    ],
+];
+$PYPAK_USAGE_NOTES = [
+    'sinai' => '<code>sinai-gui</code> 是终端交互式对话窗口（不是图形界面），支持多轮上下文与 <code>/cot</code>、<code>/web</code> 等斜杠命令。',
+];
