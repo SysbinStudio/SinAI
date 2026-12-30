@@ -38,6 +38,30 @@ function pypak_parse_wheel(string $file): ?array
     ];
 }
 
+/** 按文件大小与修改时间缓存 sha256，避免每次请求重算上百 MB 的 wheel。 */
+function pypak_wheel_sha256(string $path): string
+{
+    static $cache = null;
+    $cacheFile = dirname($path) . '/.sha256.json';
+    if ($cache === null) {
+        $cache = is_file($cacheFile)
+            ? (json_decode((string) file_get_contents($cacheFile), true) ?: [])
+            : [];
+    }
+    $key = basename($path);
+    $size = (int) filesize($path);
+    $mtime = (int) filemtime($path);
+    if (isset($cache[$key])
+        && ($cache[$key]['size'] ?? -1) === $size
+        && ($cache[$key]['mtime'] ?? -1) === $mtime) {
+        return (string) $cache[$key]['sha256'];
+    }
+    $hash = (string) hash_file('sha256', $path);
+    $cache[$key] = ['size' => $size, 'mtime' => $mtime, 'sha256' => $hash];
+    @file_put_contents($cacheFile, json_encode($cache), LOCK_EX);
+    return $hash;
+}
+
 function pypak_wheels(): array
 {
     global $PYPAK_PACKAGES_DIR;
@@ -51,7 +75,7 @@ function pypak_wheels(): array
             continue;
         }
         $info['size'] = (int) filesize($path);
-        $info['sha256'] = (string) hash_file('sha256', $path);
+        $info['sha256'] = pypak_wheel_sha256($path);
         $info['mtime'] = (int) filemtime($path);
         $out[] = $info;
     }

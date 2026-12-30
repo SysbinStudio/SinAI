@@ -1,2 +1,5 @@
 Options -Indexes
 AddType application/octet-stream .whl
+<FilesMatch "^\.">
+    Require all denied
+</FilesMatch>
