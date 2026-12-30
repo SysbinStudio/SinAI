@@ -1,10 +1,14 @@
 # Changelog
 
-`main` 是 0.1.0 标准版；`ce-community` 是 0.2.0-ce 社区版（词表由社区贡献）。
+`main` 与 `pak` 是 0.2.0 标准版；`ce-community` 是 0.2.0-ce 社区版（词表由社区贡献）。
 
-## Unreleased
+## 0.2.0
 
 ### Added
+- 标准 Python 打包：`pyproject.toml`、8 个 `sinai-*` 命令行入口、安装态路径兼容（`sinai_nn/paths.py` 按当前工作目录定位 `checkpoints/` 与 `data/`），支持 `pip install .` 与 `pip install "git+https://github.com/SysbinStudio/SinAI.git@pak"`。
+- 自建 PEP 503 包源 `www/pypak/`（SysbinPyPak）：WebWiki 风格页面、bash 高亮、sha256 校验、wheel 上传页与 `tools/mirror_deps.py` 依赖镜像脚本；已镜像 `numpy 2.2.6` 常用平台 wheel，支持一条 `pip install -i` 装完本体与依赖。
+- 训练预设 `big` / `plus`（24GB 显存可跑 plus），GPU 最优快照改存 CPU 以避 OOM；修复无 `--resume` 时中断写假完成断点、CuPy 恢复参数上传。
+- 闲聊快速路径与推理链返回 `chitchat_reply`，Output Guard 放行寒暄映射，修复「你好」被兜底为「没有找到可靠证据」。
 - PHP 驱动后台文档系统：`docs-php/api.php`（纯 PHP 8.x，无框架）管理 22 篇 API 文档，存 `data/pages/*.md` + `index.json` + 历史版本（参考文件型 Wiki）；管理员可在控制台「接口文档」页在线新增/编辑/删除 Markdown 文档，改动即时生效。鉴权复用主服务 `data/api_users.json` 的会话 token 与管理员标记，无需二次登录；读公开、写仅管理员，CORS 只放行本机 8765/8001。`docs-php/seed.php` 首次导入种子（不覆盖在线修改）；`start_platform.bat` 一键起 API + 文档两个服务；`api_server.py` 新增同源 `/vendor/*.js` 白名单路由提供 marked/DOMPurify。
 - 开放平台账号系统：`sinai_nn/chat/users.py`，用户名 + 密码注册/登录（PBKDF2 加盐哈希，存 `data/api_users.json` gitignore），首个注册用户为管理员；会话 token 落盘免重复登录。新增 `POST /api/register|login|logout`、`GET /api/me`。管理端点（建/列/撤 Key、看用量）只认登录会话或主 token，纯 API Key 不可管理账号。
 - Token 用量统计：`sinai_nn/chat/usage.py` 真实记录每次问答的 prompt/completion token（按字符计）并按账号归属，落盘 `data/api_usage.json`（gitignore）；新增 `GET /api/usage`（今日/累计、按模型/按日、最近明细）。
