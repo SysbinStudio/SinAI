@@ -154,3 +154,44 @@ function pypak_highlight_bash(string $cmd): string
     }
     return $out;
 }
+
+/** 给 Python 框架示例加轻量语法高亮，复用 bash 代码块同款 token 配色。 */
+function pypak_highlight_python(string $code): string
+{
+    static $keywords = ['import', 'from', 'for', 'in', 'if', 'else', 'elif', 'def',
+        'class', 'return', 'as', 'not', 'and', 'or', 'while', 'try', 'except', 'with',
+        'pass', 'raise', 'None', 'True', 'False'];
+    static $symbols = ['Linear', 'ReLU', 'Sequential', 'MSELoss', 'Adam', 'set_seed',
+        'sinai_nn', 'numpy', 'np', 'print', 'range'];
+    $pattern = '/("""(?:\\\\.|[^"\\\\])*"""|\'\'\'(?:\\\\.|[^\'\\\\])*\'\'\''
+        . '|"(?:\\\\.|[^"\\\\])*"|\'(?:\\\\.|[^\'\\\\])*\'|#.*'
+        . '|\b\d+(?:\.\d+)?\b|[A-Za-z_][A-Za-z0-9_]*|\s+|.)/';
+    $out = '';
+    foreach (preg_split('/\R/', $code) ?: [] as $line) {
+        $parts = preg_match_all($pattern, $line, $m) ? $m[1] : [];
+        foreach ($parts as $tok) {
+            $esc = htmlspecialchars($tok, ENT_QUOTES, 'UTF-8');
+            if (trim($tok) === '') {
+                $out .= $esc;
+                continue;
+            }
+            if ($tok[0] === '#') {
+                $cls = 'tk-com';
+            } elseif ($tok[0] === '"' || $tok[0] === "'") {
+                $cls = 'tk-str';
+            } elseif (ctype_digit($tok)) {
+                $cls = 'tk-num';
+            } elseif (in_array($tok, $keywords, true)) {
+                $cls = 'tk-kw';
+            } elseif (in_array($tok, $symbols, true)) {
+                $cls = 'tk-fn';
+            } else {
+                $out .= $esc;
+                continue;
+            }
+            $out .= '<span class="' . $cls . '">' . $esc . '</span>';
+        }
+        $out .= "\n";
+    }
+    return rtrim($out, "\n");
+}

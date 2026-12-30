@@ -15,7 +15,19 @@ $PYPAK_PACKAGES_DIR = __DIR__ . '/packages';
 $PYPAK_TOKEN = getenv('PYPAK_TOKEN') ?: '';
 $PYPAK_MAX_UPLOAD = 50 * 1024 * 1024; // 50 MB
 
-// 各包的使用示例（首页安装命令下方展示），键为规范化包名
+// 框架 / 库代码示例（代码块文件相对 pypak 根目录），键为规范化包名
+$PYPAK_CODE_EXAMPLES = [
+    'sinai' => [
+        [
+            'title' => '框架用法（像 PyTorch 一样搭网络，纯 NumPy 手写）',
+            'lang' => 'python',
+            'file' => 'examples/sinai_framework.py',
+            'note' => 'Module / Linear / Sequential / Adam / MSELoss 等 API 与 PyTorch 风格一致，默认 CPU，可选 CuPy GPU 后端。',
+        ],
+    ],
+];
+
+// 各包的命令行使用示例（首页安装命令下方展示），键为规范化包名
 $PYPAK_USAGE = [
     'sinai' => [
         'sinai ask "你好"',

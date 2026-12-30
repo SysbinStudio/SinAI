@@ -89,8 +89,23 @@ $uploadEnabled = $PYPAK_TOKEN !== '';
             <button class="copy-btn" data-copy="<?= htmlspecialchars($cmd, ENT_QUOTES) ?>">复制</button>
             <pre class="md-code"><code><?= pypak_highlight_bash($cmd) ?></code></pre>
           </div>
+          <?php if (!empty($PYPAK_CODE_EXAMPLES[$norm])): ?>
+            <?php foreach ($PYPAK_CODE_EXAMPLES[$norm] as $ex):
+                $codePath = __DIR__ . '/' . ltrim($ex['file'], '/');
+                $code = is_file($codePath) ? (string) file_get_contents($codePath) : '';
+                if ($code === '') continue; ?>
+              <h3><?= htmlspecialchars($ex['title']) ?></h3>
+              <div class="code-wrap">
+                <span class="code-lang"><?= htmlspecialchars($ex['lang']) ?></span>
+                <button class="copy-btn" data-copy="<?= htmlspecialchars($code, ENT_QUOTES) ?>">复制</button>
+                <pre class="md-code"><code><?= $ex['lang'] === 'python' ? pypak_highlight_python($code) : htmlspecialchars($code, ENT_QUOTES) ?></code></pre>
+              </div>
+              <?php if (!empty($ex['note'])): ?><p><?= $ex['note'] ?></p><?php endif; ?>
+            <?php endforeach; ?>
+          <?php endif; ?>
           <?php if (!empty($PYPAK_USAGE[$norm])): ?>
-            <p>使用示例（模型权重不随包分发，把 <code>chat.npz</code> 放到运行目录的 <code>checkpoints/</code>）：</p>
+            <h3>命令行与 API 示例</h3>
+            <p>模型权重不随包分发，把 <code>chat.npz</code> 放到运行目录的 <code>checkpoints/</code>：</p>
             <?php foreach ($PYPAK_USAGE[$norm] as $example): ?>
               <div class="code-wrap">
                 <span class="code-lang">bash</span>
