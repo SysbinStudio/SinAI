@@ -63,6 +63,8 @@ body {
   overflow-y: auto;
 }
 .brand { display: flex; align-items: center; gap: 12px; padding: 0 6px; }
+.brand-link { display: flex; align-items: center; gap: 12px; text-decoration: none; color: inherit; }
+.brand-link:hover { text-decoration: none; }
 .brand-mark {
   width: 38px; height: 38px; border-radius: 10px;
   background: linear-gradient(135deg, #60a5fa, #2563eb);
@@ -137,6 +139,8 @@ body {
   padding: 0 32px;
 }
 .breadcrumb { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); min-width: 0; }
+.breadcrumb a { color: var(--muted); }
+.breadcrumb a:hover { color: var(--accent-dark); text-decoration: none; }
 .breadcrumb strong { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .breadcrumb .sep { opacity: .45; }
 .top-actions { display: flex; align-items: center; gap: 8px; }
@@ -167,6 +171,18 @@ body {
 .markdown-body th, .markdown-body td { border: 1px solid var(--border); padding: 8px 12px; text-align: left; }
 .markdown-body th { background: var(--code-bg); }
 .markdown-body td code { background: none; color: var(--accent-dark); padding: 0; }
+.markdown-body ul { margin: 0 0 1em; padding-left: 22px; }
+.markdown-body li { margin-bottom: .35em; }
+.markdown-body h2[id], .markdown-body h3[id] { scroll-margin-top: 18px; }
+.cmd-table { table-layout: fixed; font-size: 13px; }
+.cmd-table td { vertical-align: top; word-break: break-word; }
+.cmd-table td code { font-size: 12px; line-height: 1.5; }
+.cmd-overview th:nth-child(1) { width: 18%; }
+.cmd-overview th:nth-child(2) { width: 15%; }
+.cmd-overview th:nth-child(3) { width: 37%; }
+.cmd-overview th:nth-child(4) { width: 30%; }
+.kv-table th:nth-child(1) { width: 38%; }
+.kv-table th:nth-child(2) { width: 62%; }
 .hash { color: var(--muted); font-family: var(--mono); font-size: 11px; }
 
 /* 代码块 + 复制 */

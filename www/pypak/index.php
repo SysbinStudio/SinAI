@@ -1,85 +1,20 @@
 <?php
-/** SysbinPyPak 首页：WebWiki 风格，自动列出所有包的安装命令与 wheel。 */
+/** SysbinPyPak 首页：包源概览、安装命令与 wheel 列表。 */
 declare(strict_types=1);
-require_once __DIR__ . '/lib.php';
+require_once __DIR__ . '/layout.php';
 
-header('Cache-Control: no-cache, no-store, must-revalidate');
-header('Pragma: no-cache');
+pypak_layout_open('Sysbin 的 Python 包源', 'home');
 
-$origin = rtrim($PYPAK_PUBLIC_ORIGIN, '/');
-$indexUrl = $origin . pypak_base_url() . '/simple';
-$packages = pypak_packages();
 $wheels = pypak_wheels();
 $uploadEnabled = $PYPAK_TOKEN !== '';
+$upgradeHint = 'pip install --upgrade -i ' . $indexUrl . ' <包名>';
 ?>
-<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SysbinPyPak · Sysbin 的 Python 包源</title>
-<script>try{document.documentElement.dataset.theme=localStorage.getItem('pypak_theme')||'light';}catch(e){}</script>
-<link rel="stylesheet" href="style.css?v=20261230">
-</head>
-<body>
-<div class="app">
-  <aside class="sidebar">
-    <div class="brand">
-      <div class="brand-mark">P</div>
-      <div class="brand-text">
-        <strong>SysbinPyPak</strong>
-        <span>Sysbin 的 Python 包源</span>
-      </div>
-    </div>
-
-    <div class="search-wrap">
-      <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 21l-4.35-4.35m2.35-6.65a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
-      <input id="searchInput" type="search" placeholder="搜索包名或文件..." autocomplete="off" aria-label="搜索包">
-    </div>
-
-    <nav class="nav" aria-label="包导航">
-      <div class="nav-group">
-        <div class="nav-group-title">包列表</div>
-        <?php foreach ($packages as $norm => $pkg): ?>
-          <a class="nav-item" href="#pkg-<?= htmlspecialchars($norm, ENT_QUOTES) ?>" data-filter-item="<?= htmlspecialchars($norm, ENT_QUOTES) ?>">
-            <span class="nav-dot"></span><span><?= htmlspecialchars($norm) ?></span>
-            <span class="nav-count"><?= count($pkg['versions']) ?></span>
-          </a>
-        <?php endforeach; ?>
-      </div>
-      <div class="nav-group">
-        <div class="nav-group-title">站点入口</div>
-        <a class="nav-item" href="simple/"><span class="nav-dot"></span><span>Simple 索引</span></a>
-        <a class="nav-item" href="upload.php"><span class="nav-dot"></span><span>上传 wheel</span></a>
-      </div>
-    </nav>
-
-    <div class="side-footer">
-      <div class="auth-row"><span class="dot"></span><span>源已就绪</span></div>
-      <div class="side-url"><?= htmlspecialchars($indexUrl, ENT_QUOTES) ?></div>
-    </div>
-  </aside>
-
-  <main class="main">
-    <header class="topbar">
-      <div class="breadcrumb">
-        <span>包源</span><span class="sep">/</span><strong>SysbinPyPak</strong>
-      </div>
-      <div class="top-actions">
-        <button id="themeBtn" class="btn btn-ghost theme-btn" title="切换主题" aria-label="切换主题">🌙</button>
-      </div>
-    </header>
-
-    <div class="view">
-      <article class="markdown-body">
         <h1>SysbinPyPak <span class="tag">PEP 503</span></h1>
         <p>Sysbin 的私有 Python 包源，所有自打包集中在这里，通过 <code>pip -i</code> 单次指定源安装。当前收录 <?= count($packages) ?> 个包 / <?= count($wheels) ?> 个 wheel，索引地址 <code><?= htmlspecialchars($indexUrl, ENT_QUOTES) ?></code>。</p>
+        <p>左侧「文档」里有 <a href="intro.php">SinAI 介绍</a>、<a href="framework.php">框架用法</a>与<a href="commands.php">所有命令一览</a>。</p>
 
         <h2>安装</h2>
         <p>本站已镜像自打包 wheel 及其常用依赖（如 <code>numpy</code>），单条命令即可装完，无需访问外部源：</p>
-        <?php
-            $upgradeHint = 'pip install --upgrade -i ' . $indexUrl . ' <包名>';
-        ?>
         <?php foreach (array_keys($packages) as $norm):
             if ($norm === 'numpy') continue;
             $cmd = 'pip install -i ' . $indexUrl . ' ' . $norm; ?>
@@ -89,34 +24,6 @@ $uploadEnabled = $PYPAK_TOKEN !== '';
             <button class="copy-btn" data-copy="<?= htmlspecialchars($cmd, ENT_QUOTES) ?>">复制</button>
             <pre class="md-code"><code><?= pypak_highlight_bash($cmd) ?></code></pre>
           </div>
-          <?php if (!empty($PYPAK_CODE_EXAMPLES[$norm])): ?>
-            <?php foreach ($PYPAK_CODE_EXAMPLES[$norm] as $ex):
-                $codePath = __DIR__ . '/' . ltrim($ex['file'], '/');
-                $code = is_file($codePath) ? (string) file_get_contents($codePath) : '';
-                if ($code === '') continue; ?>
-              <h3><?= htmlspecialchars($ex['title']) ?></h3>
-              <div class="code-wrap">
-                <span class="code-lang"><?= htmlspecialchars($ex['lang']) ?></span>
-                <button class="copy-btn" data-copy="<?= htmlspecialchars($code, ENT_QUOTES) ?>">复制</button>
-                <pre class="md-code"><code><?= $ex['lang'] === 'python' ? pypak_highlight_python($code) : htmlspecialchars($code, ENT_QUOTES) ?></code></pre>
-              </div>
-              <?php if (!empty($ex['note'])): ?><p><?= $ex['note'] ?></p><?php endif; ?>
-            <?php endforeach; ?>
-          <?php endif; ?>
-          <?php if (!empty($PYPAK_USAGE[$norm])): ?>
-            <h3>命令行与 API 示例</h3>
-            <p>模型权重不随包分发，把 <code>chat.npz</code> 放到运行目录的 <code>checkpoints/</code>：</p>
-            <?php foreach ($PYPAK_USAGE[$norm] as $example): ?>
-              <div class="code-wrap">
-                <span class="code-lang">bash</span>
-                <button class="copy-btn" data-copy="<?= htmlspecialchars($example, ENT_QUOTES) ?>">复制</button>
-                <pre class="md-code"><code><?= pypak_highlight_bash($example) ?></code></pre>
-              </div>
-            <?php endforeach; ?>
-            <?php if (!empty($PYPAK_USAGE_NOTES[$norm])): ?>
-              <p><?= $PYPAK_USAGE_NOTES[$norm] ?></p>
-            <?php endif; ?>
-          <?php endif; ?>
         <?php endforeach; ?>
         <p>升级任意包：<code><?= htmlspecialchars($upgradeHint, ENT_QUOTES) ?></code></p>
 
@@ -147,46 +54,11 @@ $uploadEnabled = $PYPAK_TOKEN !== '';
           <span class="tag">PEP 503</span>
           <span class="tag">wheel</span>
           <span class="tag">sha256</span>
+          <a href="intro.php">介绍</a>
+          <a href="framework.php">框架用法</a>
+          <a href="commands.php">所有命令</a>
           <a href="simple/">Simple 索引</a>
           <a href="upload.php">上传 wheel</a>
         </div>
-      </article>
-    </div>
-  </main>
-</div>
-<script>
-const root = document.documentElement;
-const themeBtn = document.getElementById('themeBtn');
-function syncTheme() { themeBtn.textContent = root.dataset.theme === 'dark' ? '☀' : '🌙'; }
-syncTheme();
-themeBtn.addEventListener('click', () => {
-  root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
-  try { localStorage.setItem('pypak_theme', root.dataset.theme); } catch (e) {}
-  syncTheme();
-});
-document.querySelectorAll('.copy-btn').forEach(btn => {
-  btn.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(btn.dataset.copy); }
-    catch (e) {
-      const ta = document.createElement('textarea');
-      ta.value = btn.dataset.copy; document.body.appendChild(ta);
-      ta.select(); document.execCommand('copy'); ta.remove();
-    }
-    const old = btn.textContent; btn.textContent = '已复制';
-    btn.classList.add('copied');
-    setTimeout(() => { btn.textContent = old; btn.classList.remove('copied'); }, 1200);
-  });
-});
-const q = document.getElementById('searchInput');
-q.addEventListener('input', () => {
-  const kw = q.value.trim().toLowerCase();
-  document.querySelectorAll('#pkgTable tbody tr').forEach(tr => {
-    tr.classList.toggle('hidden', kw !== '' && !tr.dataset.filter.toLowerCase().includes(kw));
-  });
-  document.querySelectorAll('[data-filter-item]').forEach(a => {
-    a.classList.toggle('hidden', kw !== '' && !a.dataset.filterItem.toLowerCase().includes(kw));
-  });
-});
-</script>
-</body>
-</html>
+<?php
+pypak_layout_close();
