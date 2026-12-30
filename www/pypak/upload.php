@@ -3,6 +3,9 @@
 declare(strict_types=1);
 require_once __DIR__ . '/lib.php';
 
+header('Cache-Control: no-cache, no-store, must-revalidate');
+header('Pragma: no-cache');
+
 $msg = '';
 $ok = false;
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {

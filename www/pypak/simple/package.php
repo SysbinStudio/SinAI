@@ -20,7 +20,8 @@ if (!$links) {
 }
 
 header('Content-Type: text/html; charset=utf-8');
-header('Cache-Control: no-cache');
+header('Cache-Control: no-cache, no-store, must-revalidate');
+header('Pragma: no-cache');
 echo '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
     . '<title>Links for ' . htmlspecialchars($norm, ENT_QUOTES, 'UTF-8') . '</title>'
     . '</head><body>' . "\n" . implode("\n", $links) . "\n" . '</body></html>' . "\n";

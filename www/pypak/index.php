@@ -3,6 +3,9 @@
 declare(strict_types=1);
 require_once __DIR__ . '/lib.php';
 
+header('Cache-Control: no-cache, no-store, must-revalidate');
+header('Pragma: no-cache');
+
 $origin = rtrim($PYPAK_PUBLIC_ORIGIN, '/');
 $indexUrl = $origin . pypak_base_url() . '/simple';
 $packages = pypak_packages();
@@ -16,7 +19,7 @@ $uploadEnabled = $PYPAK_TOKEN !== '';
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SysbinPyPak · Sysbin 的 Python 包源</title>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem('pypak_theme')||'light';}catch(e){}</script>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=20261230">
 </head>
 <body>
 <div class="app">
@@ -73,18 +76,13 @@ $uploadEnabled = $PYPAK_TOKEN !== '';
         <p>Sysbin 的私有 Python 包源，所有自打包集中在这里，通过 <code>pip -i</code> 单次指定源安装。当前收录 <?= count($packages) ?> 个包 / <?= count($wheels) ?> 个 wheel，索引地址 <code><?= htmlspecialchars($indexUrl, ENT_QUOTES) ?></code>。</p>
 
         <h2>安装</h2>
-        <p>本站只托管自打包 wheel，不镜像 PyPI 依赖。先按需从 PyPI 安装依赖，再用 <code>--no-deps -i</code> 只从本站装包本体：</p>
+        <p>本站已镜像自打包 wheel 及其常用依赖（如 <code>numpy</code>），单条命令即可装完，无需访问外部源：</p>
         <?php
-            $depsCmd = 'pip install "numpy>=1.24" -i https://pypi.tuna.tsinghua.edu.cn/simple';
-            $upgradeHint = 'pip install --upgrade --no-deps -i ' . $indexUrl . ' <包名>';
+            $upgradeHint = 'pip install --upgrade -i ' . $indexUrl . ' <包名>';
         ?>
-        <div class="code-wrap">
-          <span class="code-lang">bash</span>
-          <button class="copy-btn" data-copy="<?= htmlspecialchars($depsCmd, ENT_QUOTES) ?>">复制</button>
-          <pre class="md-code"><code><?= pypak_highlight_bash($depsCmd) ?></code></pre>
-        </div>
         <?php foreach (array_keys($packages) as $norm):
-            $cmd = 'pip install --no-deps -i ' . $indexUrl . ' ' . $norm; ?>
+            if ($norm === 'numpy') continue;
+            $cmd = 'pip install -i ' . $indexUrl . ' ' . $norm; ?>
           <h3><?= htmlspecialchars($norm) ?></h3>
           <div class="code-wrap">
             <span class="code-lang">bash</span>
@@ -95,7 +93,7 @@ $uploadEnabled = $PYPAK_TOKEN !== '';
         <p>升级任意包：<code><?= htmlspecialchars($upgradeHint, ENT_QUOTES) ?></code></p>
 
         <blockquote>
-          <p><strong>为什么必须分两步？</strong><code>-i</code> 会替换默认索引，直接 <code>pip install -i ... sinai</code> 会让 numpy 等依赖也只在本站查找而失败；而 PyPI 上存在同名 <code>sinai</code> 包，用 <code>--extra-index-url</code> 又可能误装公网包。所以依赖单独装、本体用 <code>--no-deps -i</code>。另外不要设置全局 <code>index-url</code>，避免所有 pip 安装都指向本站。</p>
+          <p><strong>只用单次 <code>-i</code>，不要设全局源。</strong><code>-i</code> 会替换默认索引；本站已包含 <code>sinai</code> 所需依赖，因此不会因找不到 <code>numpy</code> 而失败，也不会误装 PyPI 上的同名包。但不要执行 <code>pip config set global.index-url</code>，否则装其他包时也都只会打向本站。</p>
         </blockquote>
 
         <h2>包列表</h2>

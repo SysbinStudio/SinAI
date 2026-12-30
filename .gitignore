@@ -50,5 +50,8 @@ docs-php/data/
 # VS Code 解释器路径是本机专属的，不入库
 .vscode/settings.json
 
+# 依赖镜像 wheel 体积大，由 www/pypak/tools/mirror_deps.py 按需重建，不入库
+www/pypak/packages/numpy-*.whl
+
 # 工作区记忆与会话数据
 .workbuddy/
