@@ -139,3 +139,29 @@ q.addEventListener('input', () => {
 </html>
     <?php
 }
+
+/** 渲染配套安装 / 卸载脚本命令与下载入口（首页与命令页共用）。 */
+function pypak_render_scripts(): void
+{
+    global $PYPAK_SCRIPTS;
+    foreach ($PYPAK_SCRIPTS as $s): ?>
+      <h3><?= htmlspecialchars($s['label']) ?></h3>
+      <p>安装（在当前目录创建 <code>.venv</code>，装好 <code>sinai</code> 及依赖，并写入 <code>.sinai-install.json</code> 安装清单）：</p>
+      <div class="code-wrap">
+        <span class="code-lang"><?= htmlspecialchars($s['lang']) ?></span>
+        <button class="copy-btn" data-copy="<?= htmlspecialchars($s['install'], ENT_QUOTES) ?>">复制</button>
+        <pre class="md-code"><code><?= pypak_highlight_bash($s['install']) ?></code></pre>
+      </div>
+      <p>卸载（严格按安装清单删除 <code>.venv</code> 与安装生成的文件）：</p>
+      <div class="code-wrap">
+        <span class="code-lang"><?= htmlspecialchars($s['lang']) ?></span>
+        <button class="copy-btn" data-copy="<?= htmlspecialchars($s['uninstall'], ENT_QUOTES) ?>">复制</button>
+        <pre class="md-code"><code><?= pypak_highlight_bash($s['uninstall']) ?></code></pre>
+      </div>
+      <p>脚本文件下载：<?php foreach ($s['files'] as $i => $f): ?><?= $i > 0 ? ' · ' : '' ?><a href="<?= htmlspecialchars($f, ENT_QUOTES) ?>"><code><?= htmlspecialchars(basename($f)) ?></code></a><?php endforeach; ?></p>
+    <?php endforeach; ?>
+    <blockquote>
+      <p><strong>卸载范围：</strong>脚本只删除安装清单里记录的环境和文件（<code>.venv</code>、<code>.sinai-install.json</code> 及清单中的其他条目），不会动 <code>checkpoints/</code>、<code>data/</code> 里的权重与数据。若你是手动用 <code>pip install</code> 装的，直接用 <code>python -m pip uninstall -y sinai numpy</code> 卸载即可；若 numpy 原本就在环境里，请酌情保留。</p>
+    </blockquote>
+    <?php
+}

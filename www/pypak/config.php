@@ -101,3 +101,22 @@ $PYPAK_USAGE = [
 $PYPAK_USAGE_NOTES = [
     'sinai' => '<code>sinai-gui</code> 是终端交互式对话窗口（不是图形界面），支持多轮上下文与 <code>/cot</code>、<code>/web</code> 等斜杠命令。',
 ];
+
+// 配套安装 / 卸载脚本（在当前目录创建 .venv 并写安装清单，卸载严格按清单清理）
+$originForScripts = rtrim($PYPAK_PUBLIC_ORIGIN, '/') . '/pypak/tools';
+$PYPAK_SCRIPTS = [
+    'windows' => [
+        'label' => 'Windows PowerShell',
+        'lang' => 'powershell',
+        'install' => 'Invoke-WebRequest ' . $originForScripts . '/install.ps1 -OutFile install.ps1; powershell -ExecutionPolicy Bypass -File .\install.ps1',
+        'uninstall' => 'Invoke-WebRequest ' . $originForScripts . '/uninstall.ps1 -OutFile uninstall.ps1; powershell -ExecutionPolicy Bypass -File .\uninstall.ps1',
+        'files' => ['tools/install.ps1', 'tools/uninstall.ps1'],
+    ],
+    'bash' => [
+        'label' => 'Linux / macOS / Git Bash',
+        'lang' => 'bash',
+        'install' => 'curl -fsSL ' . $originForScripts . '/install.sh -o install.sh && bash install.sh',
+        'uninstall' => 'curl -fsSL ' . $originForScripts . '/uninstall.sh -o uninstall.sh && bash uninstall.sh',
+        'files' => ['tools/install.sh', 'tools/uninstall.sh'],
+    ],
+];

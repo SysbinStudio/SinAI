@@ -76,6 +76,9 @@ pypak_layout_open('所有命令一览', 'commands', '所有命令');
           </table>
         <?php endif; ?>
 
+        <h2>安装与卸载脚本</h2>
+        <?php pypak_render_scripts(); ?>
+
         <div class="article-meta">
           <span class="tag">CLI</span>
           <span class="tag">API</span>

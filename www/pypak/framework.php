@@ -15,7 +15,7 @@ pypak_layout_open('框架用法', 'framework', '框架用法');
           <button class="copy-btn" data-copy="<?= htmlspecialchars($installCmd, ENT_QUOTES) ?>">复制</button>
           <pre class="md-code"><code><?= pypak_highlight_bash($installCmd) ?></code></pre>
         </div>
-        <p>建议用 <code>python -m pip install -i <?= htmlspecialchars($indexUrl, ENT_QUOTES) ?> sinai</code>，确保装进 VS Code 当前选中的解释器；装完再复制下面代码运行。若仍报 <code>ModuleNotFoundError: No module named 'numpy'</code>，说明运行代码的解释器不是装包的那个，在 VS Code 右下角切换 Python 解释器即可。</p>
+        <p>建议用 <code>python -m pip install -i <?= htmlspecialchars($indexUrl, ENT_QUOTES) ?> sinai</code>，确保装进 VS Code 当前选中的解释器；装完再复制下面代码运行。若仍报 <code>ModuleNotFoundError: No module named 'numpy'</code>，说明运行代码的解释器不是装包的那个，在 VS Code 右下角切换 Python 解释器即可。想用独立虚拟环境、卸载时连环境一起清理，见 <a href="index.php">首页</a> 的「脚本安装与卸载」。</p>
         <blockquote>
           <p><strong>Python 版本注意：</strong>本站镜像的 <code>numpy 2.2.6</code> 覆盖 Python 3.10–3.13（<code>cp310</code>–<code>cp313</code>）。如果你用 3.14 / 3.15，请先从 PyPI 装 <code>numpy</code>，再执行 <code>pip install --no-deps -i <?= htmlspecialchars($indexUrl, ENT_QUOTES) ?> sinai</code>。</p>
         </blockquote>

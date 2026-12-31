@@ -31,6 +31,10 @@ $upgradeHint = 'pip install --upgrade -i ' . $indexUrl . ' <包名>';
           <p><strong>只用单次 <code>-i</code>，不要设全局源。</strong><code>-i</code> 会替换默认索引；本站已包含 <code>sinai</code> 所需依赖，因此不会因找不到 <code>numpy</code> 而失败，也不会误装 PyPI 上的同名包。但不要执行 <code>pip config set global.index-url</code>，否则装其他包时也都只会打向本站。</p>
         </blockquote>
 
+        <h2>脚本安装与卸载</h2>
+        <p>想要一键部署、之后能连环境一起删干净？用下面的配套脚本，安装与卸载严格对称：</p>
+        <?php pypak_render_scripts(); ?>
+
         <h2>包列表</h2>
         <table id="pkgTable">
           <thead><tr><th>包名</th><th>版本</th><th>文件</th><th>大小</th><th>SHA256</th></tr></thead>
