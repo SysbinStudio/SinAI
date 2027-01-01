@@ -293,6 +293,26 @@ class MiniEngine:
             "source": item.get("source", "web"),
         } for item in results]
 
+    @staticmethod
+    def _evidence_gate(query, snippet):
+        """按问题特征过滤"字面蹭命中但根本没回答"的证据。"""
+        from .logic import parse_number
+        text = query or ""
+        # 问「前 N 位 / 小数点后 N 位」时，证据必须真的含有那么长的数字串
+        m = re.search(r"(?:前|小数点后|精确到|保留|算到|计算到|推算到)\s*"
+                      r"([0-9零〇一二两三四五六七八九十百]+)\s*(?:位|位小数|个数字)", text)
+        if m:
+            digits = parse_number(m.group(1))
+            if digits is not None and int(digits) == digits and 1 <= int(digits) <= 500:
+                if not any(len(run) >= int(digits) + 1 for run in re.findall(r"\d+", snippet)):
+                    return False
+        # 天气/气温是实时信息：网站栏目宣传语不算天气预报
+        if any(k in text for k in ("天气", "气温", "预报")):
+            if not any(k in snippet for k in ("晴", "阴", "雨", "雪", "多云", "气温",
+                                              "℃", "度", "风力", "风速", "空气质量")):
+                return False
+        return True
+
     def _verify(self, query, evidence, task_type=None):
         """置信度打分并按高低排序——对应"先验证最有希望的假设"。
 
@@ -316,6 +336,8 @@ class MiniEngine:
             title = item.get("title", "") if trusted_user else scrub_evidence(item.get("title", ""), 120)
             snippet = item.get("snippet", "") if trusted_user else scrub_evidence(item.get("snippet", ""))
             if not snippet:
+                continue
+            if not trusted_user and not self._evidence_gate(query, snippet):
                 continue
             clean_item = dict(item, title=title, snippet=snippet)
 
@@ -389,9 +411,15 @@ class MiniEngine:
                                   instruction=instruction, use_web=use_web)
         # 脏词/幻觉/答非所问拦截。快速路径（算式/寒暄）的合法答案也过一遍，
         # guard 对纯数字结果和短寒暄是放行的。
-        checked, blocked = guard.check(answer, query)
+        # 内置逻辑推导的答案是确定性结论（如 1+1=2 的原理、圆周率位数），
+        # 不适用"答案须复述问题名词"的字面闭环校验。
+        from_logic = any(n.meta.get("source") == "内置逻辑规则" for n in nodes)
+        checked, blocked = guard.check(answer, query, allow_noun_check=not from_logic)
         if blocked:
-            nodes.append(ThinkNode("综合", "输出未通过安全校验，已拦截"))
+            # checked 为空才是真拦截（脏词/答非所问）；非空表示兜底口径已规范
+            # 成「未找到可靠信息」，不该再报「输出未通过安全校验」。
+            if not checked:
+                nodes.append(ThinkNode("综合", "输出未通过安全校验，已拦截"))
             return checked, nodes
         return answer, nodes
 
@@ -474,11 +502,10 @@ class MiniEngine:
                 self.cache.put(query, web_enabled, instruction, (answer, list(nodes)), task_type)
                 return answer, nodes
             if task_type == router.MATH:
-                # MATH 明确交逻辑层；算不出就如实说，绝不交给检索乱编
-                answer = "[推理]：未找到可靠信息"
-                nodes.append(ThinkNode("综合", "算式无法用规则求解，如实说明"))
-                self.cache.put(query, web_enabled, instruction, (answer, list(nodes)), task_type)
-                return answer, nodes
+                # MATH 明确交逻辑层；算不出就如实留空，绝不交给检索乱编
+                nodes.append(ThinkNode("综合", "这个数学问题超出内置规则，不编造答案"))
+                self.cache.put(query, web_enabled, instruction, ("", list(nodes)), task_type)
+                return "", nodes
 
         # 2) 理解与假设生成
         question_type = classify_question(query)
@@ -628,9 +655,16 @@ def render(nodes, style="monologue"):
     if style == "trace":
         return "\n".join(f"  {n.stage} → {n.detail}（置信度 {n.confidence:.2f}）"
                          for n in nodes)
+    # 失败/告知类「综合」节点不该套「好，我把最贴切的那句拿出来。」
+    _QUIET_DETAILS = ("未通过安全校验", "未找到", "如实说明", "没有可靠结论",
+                      "没有能直接作答", "没有找到任何证据", "超出内置规则")
     lines = []
     for node in nodes:
         opener = _OPENERS.get(node.stage, "")
+        if node.stage == "综合" and (
+                any(k in node.detail for k in _QUIET_DETAILS)
+                or node.meta.get("source") == "内置逻辑规则"):
+            opener = ""
         if node.stage == "验证":
             lines.append(f"{opener}{node.detail}")
         elif node.stage == "假设":

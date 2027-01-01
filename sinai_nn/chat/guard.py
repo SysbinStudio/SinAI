@@ -124,9 +124,15 @@ def check(answer, query=None, *, allow_noun_check=True):
         single_sentence = len(re.split(r"[。！？!?；;]", answer.strip("。！？!?；; "))) <= 1
         pure_calc = bool(re.fullmatch(r"[\d\s+\-*/=×÷%.]+", answer.strip()))
         safe_fallback = "未开放" in answer or "尚未" in answer
+        # 数学原理阐释（如「1+1为什么等于2」）解释的是概念本身，
+        # 答案不会重复「等于」这类疑问词，不该按事实问答的字面闭环误杀。
+        explanatory_math = (
+            bool(re.search(r"为什么|原理|怎么理解|推导", query or ""))
+            and bool(re.search(r"\d|[=+\-*/×÷]|一加一|合起来|个数", answer))
+        )
         # 寒暄是社交用语，不是事实问答，跳过字面交集校验
         if short_query and single_sentence and not pure_calc and not safe_fallback \
-                and not _is_greeting(query, answer):
+                and not explanatory_math and not _is_greeting(query, answer):
             # 剔除疑问词后仍需有≥2字中文实词名词，闭环校验才有意义；
             # "为什么1+1=2"这类没有中文实词的，跳过（答案不会重复"为什么"）
             q_core = "".join(ch for ch in query if "\u4e00" <= ch <= "\u9fff")

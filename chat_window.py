@@ -37,6 +37,10 @@ from sinai_nn.utils import set_seed
 
 WIDTH = 70
 
+# 实时类信息不交给字符级模型或闲聊语料接话，避免「明天天气怎么样」回「是啊适合出去走走」
+_REALTIME_HINTS = ("天气", "气温", "预报", "股价", "汇率", "实时",
+                   "现在几点", "当前时间", "今天几号")
+
 # 简单 ANSI 配色（Windows 10+ 终端支持）
 C = {
     "reset": "\033[0m", "bold": "\033[1m", "dim": "\033[2m",
@@ -294,6 +298,9 @@ class ChatWindow:
         calc_answer, expression, calc_error = try_calculate(query)
         if expression:
             return [("计算", calc_error or f"{expression} = {calc_answer}")]
+
+        if any(k in query for k in _REALTIME_HINTS):
+            return [("语料", "这类实时信息我无法可靠获取，建议直接查天气预报等权威渠道，或用 /reason 尝试联网检索。")]
 
         hits = self.retriever.retrieve(query)
         if hits and is_reliable_hit(query, hits[0][0]):

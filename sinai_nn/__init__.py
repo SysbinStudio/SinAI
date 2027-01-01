@@ -1,6 +1,6 @@
 """sinai_nn：纯 NumPy 手写、共享主干的多任务神经网络。"""
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 from .core import Linear, Module, ReLU, Sigmoid, Sequential, Tanh, sigmoid, softmax
 from .data import DataLoader, make_datasets

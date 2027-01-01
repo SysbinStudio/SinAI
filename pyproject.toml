@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sinai"
-version = "0.2.0"
+version = "0.2.1"
 description = "纯 NumPy 手写神经网络、对话推理引擎与 OpenAI 兼容 API 平台"
 readme = "README.md"
 requires-python = ">=3.9"

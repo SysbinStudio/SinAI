@@ -16,6 +16,7 @@
 """
 
 import re
+from decimal import Decimal, localcontext
 
 # ---------------------------------------------------------------------------
 # 数字解析：阿拉伯数字 + 中文数字
@@ -167,6 +168,99 @@ def _solve_quantity_story(query):
 
 
 # ---------------------------------------------------------------------------
+# 数学常数：圆周率 / 自然常数 e 的任意精度小数位
+# ---------------------------------------------------------------------------
+# 用 Machin 公式 pi/4 = 4*arctan(1/5) - arctan(1/239) 与 e = sum(1/k!)
+# 做 Decimal 高精度展开，完全确定、不依赖网络、不编造。
+_PI_FRACTION_RE = re.compile(
+    r"(?:圆周率|π|pi)"
+    r"[^0-9零〇一二两三四五六七八九十]{0,12}"
+    r"(?:前|小数点后|精确到|保留|算到|计算到|推算到)"
+    r"\s*([0-9零〇一二两三四五六七八九十百]+)\s*(?:位|位小数|个数字)"
+    r"|(?:前|小数点后|精确到|保留|算到|计算到|推算到)"
+    r"\s*([0-9零〇一二两三四五六七八九十百]+)\s*(?:位|位小数|个数字)"
+    r"[^0-9零〇一二两三四五六七八九十]{0,12}"
+    r"(?:圆周率|π|pi)",
+    re.I,
+)
+_E_FRACTION_RE = re.compile(
+    r"(?:自然常数|自然对数的底|欧拉数|e\s*的值|常数\s*e)"
+    r"[^0-9零〇一二两三四五六七八九十]{0,12}"
+    r"(?:前|小数点后|精确到|保留|算到|计算到|推算到)"
+    r"\s*([0-9零〇一二两三四五六七八九十百]+)\s*(?:位|位小数|个数字)",
+    re.I,
+)
+_MAX_CONSTANT_DIGITS = 500
+
+
+def _arctan_inv(x, precision):
+    """arctan(1/x) 的泰勒展开，依赖当前 Decimal 上下文精度。"""
+    x2 = x * x
+    term = Decimal(1) / Decimal(x)
+    total = term
+    cutoff = Decimal(10) ** (-precision - 2)
+    sign = -1
+    k = 1
+    while abs(term) > cutoff:
+        term /= x2
+        total += sign * term / (2 * k + 1)
+        sign = -sign
+        k += 1
+    return total
+
+
+def constant_fractional_digits(name, digits):
+    """返回常数小数点后 ``digits`` 位数字字符串（不含前导 '3.' / '2.'）。"""
+    n = int(digits)
+    if n < 1 or n > _MAX_CONSTANT_DIGITS:
+        return None
+    with localcontext() as ctx:
+        ctx.prec = n + 20
+        if name == "pi":
+            value = 4 * (4 * _arctan_inv(5, n) - _arctan_inv(239, n))
+        else:
+            value = Decimal(0)
+            term = Decimal(1)
+            cutoff = Decimal(10) ** (-n - 10)
+            for k in range(n + 60):
+                value += term
+                term /= (k + 1)
+                if term < cutoff:
+                    break
+        text = format(value, f".{n}f")
+    return text.split(".")[1][:n]
+
+
+def _math_constant_answer(query):
+    """回答「圆周率前 N 位」「计算 π 小数点后 20 位」这类确定性常数问题。"""
+    match = _PI_FRACTION_RE.search(query or "")
+    name, integer, group = "pi", "3", match
+    if not match:
+        match = _E_FRACTION_RE.search(query or "")
+        name, integer, group = "e", "2", match
+    if not match:
+        return None
+    digits = parse_number(match.group(1) or match.group(2))
+    if digits is None or digits != int(digits) or not (1 <= int(digits) <= _MAX_CONSTANT_DIGITS):
+        return None
+    n = int(digits)
+    frac = constant_fractional_digits(name, n)
+    label = "圆周率 π" if name == "pi" else "自然常数 e"
+    formula = ("π/4 = 4·arctan(1/5) − arctan(1/239)"
+               if name == "pi" else "e = Σ 1/k!")
+    answer = f"{label} 的小数点后 {n} 位：{integer}.{frac}"
+    if n >= 2:
+        # 「前 N 位」有两种口径，都给出来，避免歧义
+        answer += f"（若按含整数位的前 {n} 位计，则是 {integer}.{frac[:n - 1]}）"
+    steps = [
+        ("推导", f"{label} 是固定数学常数，用 {formula} 做高精度展开。"),
+        ("计算", f"{integer}.{frac}"),
+        ("综合", answer),
+    ]
+    return answer, steps
+
+
+# ---------------------------------------------------------------------------
 # 数学原理：为什么 1+1=2 这类
 # ---------------------------------------------------------------------------
 def _explain_math_principle(query):
@@ -229,7 +323,11 @@ def deduce(query):
     if not query:
         return None, []
 
-    # 顺序：数学原理 → 数量应用题 → 逻辑传递
+    # 顺序：确定性数学常数 → 数学原理 → 数量应用题 → 逻辑传递
+    result = _math_constant_answer(query)
+    if result:
+        return result
+
     result = _explain_math_principle(query)
     if result and result[0]:
         return result

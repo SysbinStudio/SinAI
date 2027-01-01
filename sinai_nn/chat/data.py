@@ -243,8 +243,18 @@ _CORPUS_TOPIC_GRAMS = None
 
 
 def retrieve_chat_reply(query, threshold=0.12):
-    """兜底接话：找语料里最相似的一句，返回它的下一句。"""
+    """兜底接话：找语料里最相似的一句，返回它的下一句。
+
+    带疑问词或实时查询词的问句不参与闲聊接话——「明天天气怎么样」只因
+    语料里有「今天天气不错」就回「是啊适合出去走走」，是典型的事实题误接。
+    """
     global _CORPUS_GRAMS, _CORPUS_TOPIC_GRAMS
+    question = query or ""
+    if any(hint in question for hint in _QUESTION_HINTS):
+        return None
+    if any(word in question for word in ("天气", "气温", "预报", "实时",
+                                         "股价", "汇率", "现在几点", "当前时间")):
+        return None
     if _CORPUS_GRAMS is None:
         _CORPUS_GRAMS = [_bigrams(line) for line in CORPUS]
         _CORPUS_TOPIC_GRAMS = [_topic_bigrams(line) for line in CORPUS]
@@ -370,6 +380,8 @@ COMMON_SENSE = {
     "for循环是什么": "for 循环是编程语言里用来重复执行一段代码的语句。",
     "素数是什么": "素数（质数）是大于 1 的自然数，除了 1 和它本身外没有其他正因数，如 2、3、5、7。",
     "质数是什么": "素数（质数）是大于 1 的自然数，除了 1 和它本身外没有其他正因数，如 2、3、5、7。",
+    "从河南到北京哪种交通工具最方便": "高铁最方便：河南主要城市（郑州、洛阳、开封等）都有高铁直达北京，郑州东到北京西约 2～2.5 小时，班次密集；具体车次以 12306 为准。",
+    "从河南到北京哪种交通工具最方便啊": "高铁最方便：河南主要城市（郑州、洛阳、开封等）都有高铁直达北京，郑州东到北京西约 2～2.5 小时，班次密集；具体车次以 12306 为准。",
 }
 
 # 项目自我介绍：Web 搜「这个项目」只会返回通用项目管理词条，
